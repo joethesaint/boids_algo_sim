@@ -1368,18 +1368,15 @@ function buildWingFans() {
 
 // ───────────────────────── Boids (port of boids_algo_sim) ─────────────────────────
 class SpatialHashGrid {
-  // Allocation-free: cells are reused between steps (reset by count, never by length = 0, which frees the backing
-  // store), keys stay in V8's small-integer range, and getNearby() fills a shared buffer and returns a count.
-  constructor(cellSize) { this.cellSize = cellSize; this.cells = new Map(); this.used = []; this.nUsed = 0; this.res = new Array(2048).fill(null); this.step = 0;
-    this._sweep = (c, k, m) => { if (c.stamp < this.step - 60) m.delete(k); }; }
+  // Allocation-free: the map is cleared every step (so it never keeps cells the flock has left), but cell objects come
+  // from a pool and are reset by count (never by length = 0, which frees the backing store); keys stay in V8's
+  // small-integer range; getNearby() fills a shared buffer and returns a count.
+  constructor(cellSize) { this.cellSize = cellSize; this.cells = new Map(); this.pool = []; this.nPool = 0; this.used = []; this.nUsed = 0; this.res = new Array(2048).fill(null); }
   _key(x, y, z) { return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 0x3fffffff; }
-  clear() { for (let i = 0; i < this.nUsed; i++) this.used[i].n = 0; this.nUsed = 0;
-    if (++this.step % 120 === 0) this.cells.forEach(this._sweep);                // every ~2 s, forget cells the flock has left
-    if (this.cells.size > 4096) this.cells.clear(); }
+  clear() { for (let i = 0; i < this.nUsed; i++) { const c = this.used[i]; c.n = 0; this.pool[this.nPool++] = c; } this.nUsed = 0; this.cells.clear(); }
   add(o) { const s = this.cellSize, h = this._key(Math.floor(o.pos.x / s), Math.floor(o.pos.y / s), Math.floor(o.pos.z / s));
-    let c = this.cells.get(h); if (!c) this.cells.set(h, c = { n: 0, items: [], stamp: 0 });
-    c.stamp = this.step;
-    if (c.n === 0) this.used[this.nUsed++] = c;
+    let c = this.cells.get(h);
+    if (!c) { c = this.nPool ? this.pool[--this.nPool] : { n: 0, items: [] }; this.cells.set(h, c); this.used[this.nUsed++] = c; }
     c.items[c.n++] = o; }
   getNearby(v, r) {
     const s = this.cellSize, n = Math.ceil(r / s), cx = Math.floor(v.x / s), cy = Math.floor(v.y / s), cz = Math.floor(v.z / s), res = this.res;
