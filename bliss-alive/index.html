@@ -1286,7 +1286,7 @@ const params = {
 };
 // A thousand flies where the device can take it; fewer on phones. The flight area grows with the cube root of the
 // count so density (and so neighbour cost and the look of the cloud) stays about the same.
-params.count = window.__bootCount || [150, 300, 600, 1000][startTier];   // __bootCount: test harness only
+params.count = [150, 300, 600, 1000][startTier];
 params.bounds = Math.min(150, 5 * Math.round(45 * Math.cbrt(params.count / 16) / 5));
 const boids = [], grid = new SpatialHashGrid(1);
 const _s = new THREE.Vector3(), _a = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3(), _acc = new THREE.Vector3();
@@ -1388,9 +1388,12 @@ function buildSlots() {
   slots.length = 0; let sd = 1234; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
   const B = params.bounds * L * 0.7, patches = [];
   for (let k = 0; k < 7; k++) patches.push([(rnd() * 2 - 1) * B, (rnd() * 2 - 1) * B]);
-  for (let i = 0; i < PERCH_SLOTS; i++) {
-    const [px, pz] = patches[i % patches.length], a = rnd() * 6.2832, r = Math.sqrt(rnd()) * 16 * L;
-    if (pondSDF(px + Math.cos(a) * r, pz + Math.sin(a) * r) < 4) { i--; continue; }   // stalks don't grow in the pond
+  for (let i = 0, tries = 0; i < PERCH_SLOTS; i++) {
+    // Stalks don't grow in the pond. Retry, but move on to another patch after a few misses: a patch can sit wholly
+    // inside the pond (a bigger flight area spreads patches further), and retrying it forever hung the page.
+    const [px, pz] = patches[(i + (tries >> 3)) % patches.length], a = rnd() * 6.2832, r = Math.sqrt(rnd()) * 16 * L;
+    if (pondSDF(px + Math.cos(a) * r, pz + Math.sin(a) * r) < 4 && tries < 400) { i--; tries++; continue; }
+    tries = 0;
     slots.push({ x: px + Math.cos(a) * r, z: pz + Math.sin(a) * r, hr: 1.02 + rnd() * 0.3, lean: rnd() * 6.2832, yawJ: (rnd() - .5) * 1.2,
       taken: -1, bob: 0, bobV: 0, tip: new THREE.Vector3(), tan: new THREE.Vector3(0, 1, 0), P2: new THREE.Vector3(), h: 1 });
   }
