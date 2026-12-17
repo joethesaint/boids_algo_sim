@@ -1,0 +1,8 @@
+Bliss, alive — Joseph Bamisaye (joethesaint)
+
+Fly meshes are baked from TuragaLab/flybody (https://github.com/TuragaLab/flybody),
+licensed under the Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0
+The meshes were converted to a GPU-skinned binary (flies.glb); geometry is otherwise unchanged.
+
+Flocking and perching are ported from this repo (joethesaint/boids_algo_sim; perching credited to
+Danny Gelman's Wings, MIT). three.js r161 (MIT) is loaded from jsDelivr.

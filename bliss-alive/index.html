@@ -1,0 +1,2141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Bliss, alive · Universal Boids</title>
+<style>
+  :root { color-scheme: dark; --glass: #10161dcc; --edge: #2a3442; --txt: #dfe6ef; --dim: #8b97a8; --acc: #b7f07e; }
+  * { margin: 0; box-sizing: border-box; }
+  html, body { height: 100%; overflow: hidden; background: #9fb6c9; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--txt); }
+  #app { position: fixed; inset: 0; touch-action: none; }
+  .hud { position: fixed; z-index: 5; pointer-events: none; text-shadow: 0 1px 6px #0008; }
+  .title { top: 18px; left: 20px; }
+  .title h1 { font-size: 15px; font-weight: 650; letter-spacing: .2px; }
+  .title p  { font-size: 12px; color: #e9eef4cc; margin-top: 3px; font-style: italic; }
+  .title small { display:block; font-size: 11px; color:#dfe6efaa; margin-top:6px; }
+  #stats { left: 20px; bottom: 16px; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8eef5dd; }
+  #stats b { color: var(--acc); font-weight: 600; }
+  .hint { bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 11px; color: #f1f5f9bb; white-space: nowrap; }
+
+  #panelBtn { position: fixed; top: 14px; right: 14px; z-index: 7; cursor: pointer; border: 1px solid var(--edge); background: var(--glass);
+    color: var(--txt); font-size: 12px; padding: 8px 12px; border-radius: 10px; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  #panel { position: fixed; top: 56px; right: 14px; z-index: 6; width: 272px; max-height: calc(100% - 70px); overflow-y: auto;
+    background: var(--glass); border: 1px solid var(--edge); border-radius: 14px; padding: 6px 14px 12px;
+    backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
+    box-shadow: inset 0 1px 0 #ffffff10, 0 10px 40px #0006; transition: opacity .2s, transform .2s; scrollbar-width: thin; }
+  #panel.hidden { opacity: 0; transform: translateY(-8px); pointer-events: none; }
+  #panel h3 { font-size: 10.5px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); margin: 12px 0 6px; font-weight: 600; }
+  .row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 2px 8px; margin: 7px 0; font-size: 12px; }
+  .row output { font: 11px ui-monospace, Menlo, monospace; color: var(--acc); }
+  .row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: #8fd65f; height: 18px; }
+  .tog { display: flex; align-items: center; gap: 8px; font-size: 12px; margin: 6px 0; cursor: pointer; user-select: none; }
+  .tog input { accent-color: #8fd65f; width: 15px; height: 15px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+  select, .btn { width: 100%; background: #0b1016; color: var(--txt); border: 1px solid var(--edge); border-radius: 8px; padding: 7px 8px; font-size: 12px; }
+  .btn { cursor: pointer; margin-top: 8px; }
+  .note { font-size: 10.5px; color: #7d8a9c; margin-top: 6px; line-height: 1.45; }
+
+  #loader { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center;
+    background: radial-gradient(70% 70% at 50% 40%, #cfdbe4, #7f98ab); color: #22303d; transition: opacity .6s; }
+  #loader .box { text-align: center; font-size: 13px; }
+  .bar { width: 220px; height: 4px; background: #ffffff55; border-radius: 3px; margin: 14px auto 0; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #6aa84f, #d8f08a); transition: width .2s; }
+  @media (max-width: 640px) { .hint { display: none; } #panel { width: calc(100% - 28px); max-height: 58%; top: auto; bottom: 14px; } #panelBtn { top: auto; bottom: 14px; } #panel:not(.hidden) ~ #panelBtn { bottom: calc(58% + 22px); } #stats { bottom: auto; top: 86px; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div class="hud title">
+  <h1>Bliss, alive</h1>
+  <p>the hill from the photograph — and a flock of fruit flies living in its grass</p>
+  <small>TuragaLab/flybody meshes (Apache-2.0) · steering and perching from this repo's boids</small>
+</div>
+<div class="hud" id="stats"></div>
+<div class="hud hint">drag to orbit · V: fly's-eye view · N: next fly · E: compound eye · P: perch · G: gaussian boid</div>
+
+<div id="panel">
+  <h3>Flock</h3>
+  <div class="row"><label for="count">Flies</label><output id="count-v"></output><input type="range" id="count" min="1" max="1000" step="1"></div>
+  <div class="row"><label for="separation">Separation</label><output id="separation-v"></output><input type="range" id="separation" min="0" max="5" step="0.1"></div>
+  <div class="row"><label for="alignment">Alignment</label><output id="alignment-v"></output><input type="range" id="alignment" min="0" max="5" step="0.1"></div>
+  <div class="row"><label for="cohesion">Cohesion</label><output id="cohesion-v"></output><input type="range" id="cohesion" min="0" max="5" step="0.1"></div>
+  <div class="row"><label for="sepr">Separation radius</label><output id="sepr-v"></output><input type="range" id="sepr" min="0.5" max="8" step="0.1"></div>
+  <div class="row"><label for="vision">Vision radius</label><output id="vision-v"></output><input type="range" id="vision" min="1" max="25" step="0.5"></div>
+  <div class="row"><label for="maxspeed">Max speed</label><output id="maxspeed-v"></output><input type="range" id="maxspeed" min="1" max="20" step="0.5"></div>
+
+  <div class="grid2">
+    <button class="btn" id="perchBtn" style="margin-top:4px">Perch on grass</button>
+    <label class="tog" style="margin-top:8px"><input type="checkbox" id="t-rest"> Rest naturally</label>
+  </div>
+
+  <h3>Simulation</h3>
+  <div class="row"><label for="simspeed">Sim speed</label><output id="simspeed-v"></output><input type="range" id="simspeed" min="0.1" max="3" step="0.1"></div>
+  <div class="row"><label for="fps">FPS limit</label><output id="fps-v"></output><input type="range" id="fps" min="15" max="144" step="5"></div>
+  <div class="row"><label for="bounds">Flight area</label><output id="bounds-v"></output><input type="range" id="bounds" min="10" max="150" step="5"></div>
+  <div class="grid2">
+    <label class="tog"><input type="checkbox" id="t-mouse"> Mouse interaction</label>
+    <label class="tog"><input type="checkbox" id="t-layer"> Layering</label>
+    <label class="tog"><input type="checkbox" id="t-wrap"> Infinite wrapping</label>
+    <label class="tog"><input type="checkbox" id="t-run"> Flocking</label>
+    <label class="tog"><input type="checkbox" id="t-flap"> Flap wings</label>
+    <label class="tog"><input type="checkbox" id="t-legs"> Wiggle legs</label>
+    <label class="tog"><input type="checkbox" id="t-blur"> Wing blur (200 Hz)</label>
+    <label class="tog"><input type="checkbox" id="t-shafts"> Sun shafts</label>
+  </div>
+
+  <h3>Scene</h3>
+  <select id="preset"><option value="bliss">Bliss — green hill, cumulus, spring</option><option value="autumn">Bliss today — autumn vineyard, overcast</option><option value="meadow">Summer meadow — flat</option></select>
+  <label class="tog"><input type="checkbox" id="t-spec"> Specimen view: just the flies, in the dark</label>
+  <label class="tog"><input type="checkbox" id="t-pond"> Rain pond by the flock</label>
+  <div class="row"><label for="wind">Wind</label><output id="wind-v"></output><input type="range" id="wind" min="0" max="2" step="0.05"></div>
+  <div class="row"><label for="gheight">Grass height</label><output id="gheight-v"></output><input type="range" id="gheight" min="40" max="300" step="10"></div>
+  <div class="row"><label for="density">Grass density</label><output id="density-v"></output><input type="range" id="density" min="0.2" max="1.5" step="0.05"></div>
+  <div class="row"><label for="sunaz">Sun direction</label><output id="sunaz-v"></output><input type="range" id="sunaz" min="0" max="359" step="1"></div>
+  <div class="row"><label for="sun">Sun height</label><output id="sun-v"></output><input type="range" id="sun" min="2" max="70" step="1"></div>
+  <div class="row"><label for="haze">Haze</label><output id="haze-v"></output><input type="range" id="haze" min="0" max="2" step="0.05"></div>
+
+  <h3>Camera</h3>
+  <div class="row"><label for="focal">Focal length</label><output id="focal-v"></output><input type="range" id="focal" min="14" max="135" step="1"></div>
+  <div class="row"><label for="fstop">Aperture</label><output id="fstop-v"></output><input type="range" id="fstop" min="1.4" max="22" step="0.1"></div>
+  <div class="row"><label for="view">View</label><output></output>
+    <select id="view" style="grid-column:1/-1"><option value="photo">The photograph — signature view</option><option value="follow">Follow the flock — film director</option><option value="pov">Through a fly's eyes</option><option value="free">Free orbit</option></select></div>
+  <div class="grid2" id="povRow" style="display:none">
+    <button class="btn" id="nextFly" style="margin-top:0">Next fly ›</button>
+    <label class="tog"><input type="checkbox" id="t-eye"> Compound eye</label>
+  </div>
+  <div class="grid2">
+    <label class="tog"><input type="checkbox" id="t-look"> Look-ahead</label>
+    <label class="tog"><input type="checkbox" id="t-dof"> Depth of field</label>
+    <label class="tog"><input type="checkbox" id="t-rot"> Auto-rotate</label>
+    <label class="tog"><input type="checkbox" id="t-wire"> Wireframe flies</label>
+  </div>
+  <button class="btn" id="reset">Reset view</button>
+
+  <h3>Quality</h3>
+  <select id="quality">
+    <option value="auto">Auto (adapts to this device)</option>
+    <option value="0">Lowest</option>
+    <option value="1">Low</option>
+    <option value="2">Medium</option>
+    <option value="3">High</option>
+  </select>
+  <p class="note" id="qnote"></p>
+</div>
+<button id="panelBtn">⚙ Controls</button>
+
+<div id="loader"><div class="box"><div>Growing the meadow…</div><div class="bar"><i id="barfill"></i></div></div></div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Reflector } from 'three/addons/objects/Reflector.js';
+
+// Scene units: 1 unit = 10 mm. A fruit fly is ~3 mm (≈0.3 units); meadow grass is 60–300 mm tall.
+const ASSET = './flies.glb';
+const MAX_FLIES = 1000;
+const PERCH_SLOTS = 256;
+// Bone atlas rows: the nearest LIVE_ROWS flies get their own live pose row; every other fly shares a baked row
+// (wings hidden under the blur fan, folded when perched, or one of PHASE_ROWS wingbeat phases when blur is off).
+// 1000 flies upload 114 rows a frame instead of 1000 (≈370 KB vs 3.2 MB): a crowd-rendering animation atlas.
+const LIVE_ROWS = 96, PHASE_ROWS = 16, ROW_BLUR = LIVE_ROWS, ROW_PERCH = LIVE_ROWS + 1, ROW_PHASE0 = LIVE_ROWS + 2, ATLAS_ROWS = LIVE_ROWS + 2 + PHASE_ROWS;
+const MM = 0.1; // millimetres → units
+
+// ───────────────────────── Device tiering ─────────────────────────
+const TIERS = [
+  { name: 'Lowest', dpr: 0.75, shadows: 0,    lodBias: 3.0, minLod: 2, post: 0, msaa: 0, near: 3000,  far: 3500,  pollen: 0 },
+  { name: 'Low',    dpr: 1.0,  shadows: 0,    lodBias: 1.8, minLod: 1, post: 0, msaa: 0, near: 7000,  far: 8000,  pollen: 400 },
+  { name: 'Medium', dpr: 1.5,  shadows: 1024, lodBias: 1.25, minLod: 0, post: 1, msaa: 2, near: 14000, far: 16000, pollen: 1000 },
+  { name: 'High',   dpr: 2.0,  shadows: 2048, lodBias: 1.0, minLod: 0, post: 2, msaa: 4, near: 26000, far: 28000, pollen: 2000 },
+];
+const NEAR_MAX = 26000 * 1.5, FAR_MAX = 28000 * 1.5, POLLEN_MAX = 2000;
+function detectMobile() {
+  const coarse = matchMedia('(pointer: coarse)').matches;
+  const narrow = Math.min(innerWidth, innerHeight) <= 820;
+  return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (coarse && narrow);
+}
+function gpuName() {
+  try { const gl = document.createElement('canvas').getContext('webgl2'); const e = gl.getExtension('WEBGL_debug_renderer_info');
+    return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch { return ''; }
+}
+const isMobile = detectMobile();
+const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4, gpu = gpuName();
+const weakGpu = /Mali-[4T]|Mali-G[0-5]\d\b|Adreno \(TM\) [3-5]\d\d|PowerVR|SwiftShader|llvmpipe|Intel\(R\) HD Graphics [2-5]/i.test(gpu);
+let startTier = !isMobile ? 3 : (mem >= 6 && cores >= 8 && !weakGpu ? 2 : 1);
+if (weakGpu || mem <= 2 || cores <= 2) startTier = Math.min(startTier, isMobile ? 0 : 1);
+const tierCeiling = isMobile ? Math.min(2, startTier + 1) : 3;
+
+// ───────────────────────── Height fog (patched into every built-in material) ─────────────────────────
+// Exponential-squared fog whose density falls off with altitude: aerial perspective near the ground,
+// clearer air above it. fogColor is driven by the sky's horizon colour.
+THREE.ShaderChunk.fog_pars_vertex = '#ifdef USE_FOG\n varying float vFogDepth; varying float vFogY;\n#endif';
+THREE.ShaderChunk.fog_vertex = `#ifdef USE_FOG
+  vFogDepth = - mvPosition.z;
+  vec4 fogWP = vec4(transformed, 1.0);
+  #ifdef USE_INSTANCING
+    fogWP = instanceMatrix * fogWP;
+  #endif
+  vFogY = (modelMatrix * fogWP).y;
+#endif`;
+THREE.ShaderChunk.fog_pars_fragment = `#ifdef USE_FOG
+  uniform vec3 fogColor; varying float vFogDepth; varying float vFogY;
+  #ifdef FOG_EXP2
+    uniform float fogDensity;
+  #else
+    uniform float fogNear; uniform float fogFar;
+  #endif
+#endif`;
+THREE.ShaderChunk.fog_fragment = `#ifdef USE_FOG
+  #ifdef FOG_EXP2
+    float fogH = 0.3 + 0.7 * exp(-max(vFogY, 0.0) / 400.0);
+    float fogFactor = 1.0 - exp(-fogDensity * fogDensity * vFogDepth * vFogDepth * fogH);
+  #else
+    float fogFactor = smoothstep(fogNear, fogFar, vFogDepth);
+  #endif
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, fogFactor);
+#endif`;
+
+// ───────────────────────── Shared GLSL: noise, terrain, cloud shadows ─────────────────────────
+// Terrain is a function so the ground mesh, grass roots and trees all agree. Units: 1 = 1 cm.
+const WORLD_GLSL = /* glsl */`
+  uniform float uHill, uShape, uAutumn, uOvercast, uWorldTime, uVine, uClouds, uWind, uNearCull; uniform vec3 uSunW; uniform vec2 uWindDir;
+  uniform sampler2D uGust, uCloudMap; uniform vec4 uCloudWin; uniform float uPond;
+  // A rain pond beside the flock (≈55 cm across at the flies' scale): signed distance, negative inside.
+  float pondSDF(vec2 p){ vec2 d = p - vec2(-14., -34.); float a = atan(d.y, d.x);
+    return length(d) - (26. + 5. * sin(a * 3. + 1.) + 3. * sin(a * 5. - 2.)); }
+  // One wind field for everything: a 64×64 tileable noise texture (bilinear, repeat). The CPU reads the same
+  // bytes with the same filtering, so stalks, grass and the hill all move to the same gusts.
+  float G(vec2 p){ return textureLod(uGust, p / 64.0, 0.0).r; }
+  float gustAt(vec2 w, float t){
+    return G(w * 0.018 - uWindDir * t * 0.9) * 0.6 + G(w * 0.07 - uWindDir * t * 2.3) * 0.2 + G(w * 0.0035 - uWindDir * t * 0.25) * 0.2;
+  }
+  float h12(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+  vec2 h22(vec2 p){ float n = h12(p); return vec2(n, h12(p + n + 17.1)); }
+  float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f);
+    return mix(mix(h12(i), h12(i+vec2(1,0)), f.x), mix(h12(i+vec2(0,1)), h12(i+vec2(1,1)), f.x), f.y); }
+  float fbm(vec2 p){ float a = .5, s = 0.; for (int i = 0; i < 5; i++){ s += a * vnoise(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
+  float terrainH(vec2 p){
+    vec2 d = (p - vec2(-2000., -4200.)) / vec2(p.x < -2000. ? 2300. : mix(4000., 5000., uShape), mix(1500., 2500., uShape));
+    float hill = mix(900., 740., uShape) * exp(-dot(d, d));
+    vec2 d2 = (p - vec2(4200., -7600.)) / vec2(3800., 1600.);
+    float ridge = 520. * exp(-dot(d2, d2));
+    float lp = length(p), roll = 0.;
+    if (lp > 600.) roll = (fbm(p * 0.00035) - 0.5) * 120. * smoothstep(600., 2500., lp);   // skip the fbm near the flock
+    // Bliss shape (bliss preset only): the XP photo has no plain. The camera stands on the hill's near flank and the
+    // land rolls continuously up to the crest: a broad shoulder joins the foreground to the hill, a swell rises at
+    // lower left with a shaded fold behind it, and a second lobe draws the crest out low-left → high-right.
+    // Kept at zero around the flock (lp < 700) so the flies' ground does not move.
+    float bl = 0.;
+    if (uShape > 0.) {
+      vec2 sh = (p - vec2(-1200., -2600.)) / vec2(4200., 2200.);
+      vec2 sw = (p - vec2(2100., 900.)) / vec2(2300., 1500.);
+      vec2 fo = (p - vec2(-900., 300.)) / vec2(2600., 520.);
+      vec2 lo = (p - vec2(-200., -4700.)) / vec2(2300., 1250.);
+      bl = (240. * exp(-dot(sh, sh)) + 230. * exp(-dot(sw, sw)) - 70. * exp(-dot(fo, fo))) * smoothstep(700., 1900., lp)
+         + 0. * exp(-dot(lo, lo));
+      bl *= uShape;
+    }
+    return uHill * (hill + ridge + roll + bl);
+  }
+  // Fair-weather cumulus on a flat layer CLOUD_H above the ground (flat bases at one altitude).
+  // uv is in units of CLOUD_H; drift is left → right with the wind.
+  const float CLOUD_H = 40000.0;
+  float cumulus(vec2 uv){
+    vec2 q = uv * 1.15 + vec2(uWorldTime * 0.0035, uWorldTime * 0.001);
+    float b = fbm(q * 3.3 + vec2(5.2, 1.3) + uWorldTime * 0.002);
+    float n = fbm(q) * 0.75 + (1.0 - abs(2.0 * b - 1.0)) * 0.3;       // billowed detail: rounded heaps
+    return smoothstep(0.68 - 0.14 * uClouds, 0.76 - 0.12 * uClouds, n) * step(0.001, uClouds);
+  }
+  // Same clouds for the sky dome, prefiltered: w = how sub-pixel the detail octave has become (0..1). The detail
+  // octave is replaced by its mean and the edge widened, so foreshortened clouds near the horizon merge into soft
+  // banks instead of aliasing into confetti; thin small islands are culled by raising the threshold with w.
+  float cumulusSky(vec2 uv, float w){
+    vec2 q = uv * 1.15 + vec2(uWorldTime * 0.0035, uWorldTime * 0.001);
+    float b = fbm(q * 3.3 + vec2(5.2, 1.3) + uWorldTime * 0.002);
+    float det = mix(1.0 - abs(2.0 * b - 1.0), 0.62, w);
+    float n = fbm(q) * 0.75 + det * 0.3;
+    float lo = 0.68 - 0.14 * uClouds + 0.05 * w, hi = 0.76 - 0.12 * uClouds + 0.12 * w;
+    return smoothstep(lo, hi, n) * step(0.001, uClouds);
+  }
+  // Direct sun reaching a ground point: march up the sun direction to the cloud layer and sample it,
+  // so every shadow is cast by a cloud you can see in the sky.
+  // Autumn: a long gap in the stratocumulus deck lets low sun fall across the lower slope and the foreground
+  // vines — the moment in the photograph. It is a hole in the cloud, so it drifts with the wind (slowly, ~1.5 cm/s
+  // at ground scale) and has ragged, soft edges; everything else stays under the deck's shade.
+  float sunBreak(vec2 p){
+    vec2 q = p - uWindDir * uWorldTime * 1.5;
+    float edge = (fbm(q * 0.0011) - 0.5) * 0.75;
+    float e1 = length((q - vec2(-1650., -2780.)) / vec2(3200., 520.)) + edge;
+    float e2 = length((q - vec2(-1900., -1250.)) / vec2(2700., 720.)) + edge;
+    return max(1. - smoothstep(0.55, 1.0, e1), 1. - smoothstep(0.55, 1.0, e2));
+  }
+  float cloudLitA(vec2 p){                       // analytic — only evaluated by the bake pass
+    vec2 uv = p / CLOUD_H + uSunW.xz / max(uSunW.y, 0.15);
+    float overcast = mix(0.22, 1.0, smoothstep(0.5, 0.64, fbm(p * 0.00016 + vec2(uWorldTime * 0.003, uWorldTime * 0.001))));
+    overcast = max(overcast * (1.0 - 0.75 * uAutumn), sunBreak(p) * uAutumn);   // under the deck except in the gap
+    return min(mix(1.0, overcast, uOvercast), 1.0 - 0.72 * cumulus(uv));
+  }
+  // Everyone else reads the baked 256² cloud-shadow map (one texture fetch instead of ~60 hashes).
+  float cloudLit(vec2 p){ return textureLod(uCloudMap, (p - uCloudWin.xy) / uCloudWin.z + 0.5, 0.0).r; }
+`;
+// Tileable gust texture: three octaves of periodic value noise, normalised to 0..1.
+const GUST_N = 64, gustData = new Uint8Array(GUST_N * GUST_N);
+{
+  let sd = 99; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647, f = new Float32Array(GUST_N * GUST_N);
+  for (const [cells, amp] of [[4, 0.55], [8, 0.3], [16, 0.15]]) {
+    const lat = Array.from({ length: cells * cells }, rnd), at = (i, j) => lat[((j + cells) % cells) * cells + ((i + cells) % cells)];
+    for (let y = 0; y < GUST_N; y++) for (let x = 0; x < GUST_N; x++) {
+      const gx = x / GUST_N * cells, gy = y / GUST_N * cells, ix = Math.floor(gx), iy = Math.floor(gy);
+      let fx = gx - ix, fy = gy - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+      f[y * GUST_N + x] += amp * ((at(ix, iy) * (1 - fx) + at(ix + 1, iy) * fx) * (1 - fy) + (at(ix, iy + 1) * (1 - fx) + at(ix + 1, iy + 1) * fx) * fy);
+    }
+  }
+  let lo = 1e9, hi = -1e9; for (const v of f) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  for (let i = 0; i < f.length; i++) gustData[i] = Math.round((f[i] - lo) / (hi - lo) * 255);
+}
+const gustTex = new THREE.DataTexture(gustData, GUST_N, GUST_N, THREE.RedFormat, THREE.UnsignedByteType);
+gustTex.wrapS = gustTex.wrapT = THREE.RepeatWrapping; gustTex.magFilter = gustTex.minFilter = THREE.LinearFilter; gustTex.generateMipmaps = false; gustTex.needsUpdate = true;
+function G(x, y) { // CPU twin of the shader's G(): same bytes, same bilinear filtering (texel centres at +0.5)
+  x -= .5; y -= .5; const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, at = (i, j) => gustData[((j & 63) << 6) | (i & 63)] / 255;
+  return (at(xi, yi) * (1 - fx) + at(xi + 1, yi) * fx) * (1 - fy) + (at(xi, yi + 1) * (1 - fx) + at(xi + 1, yi + 1) * fx) * fy;
+}
+function gustAt(x, z, t, wd) {
+  return G(x * 0.018 - wd.x * t * 0.9, z * 0.018 - wd.y * t * 0.9) * 0.6 + G(x * 0.07 - wd.x * t * 2.3, z * 0.07 - wd.y * t * 2.3) * 0.2 + G(x * 0.0035 - wd.x * t * 0.25, z * 0.0035 - wd.y * t * 0.25) * 0.2;
+}
+const cloudRT = new THREE.WebGLRenderTarget(256, 256, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: false });
+cloudRT.texture.generateMipmaps = false;
+const worldU = { uHill: { value: 1 }, uShape: { value: 0 }, uAutumn: { value: 0 }, uOvercast: { value: 0 }, uWorldTime: { value: 0 }, uVine: { value: 1 }, uClouds: { value: 1 }, uSunW: { value: null },
+  uNearCull: { value: 0 }, uWind: { value: 0.8 }, uWindDir: { value: new THREE.Vector2(0.8, 0.6).normalize() }, uGust: { value: gustTex }, uPond: { value: 0 }, uCloudMap: { value: cloudRT.texture }, uCloudWin: { value: new THREE.Vector4(0, 0, 20000, 0) } };
+// The shader adds a small fbm roll (±60 cm, zero within 6 m of the flock) that the CPU twin doesn't compute; any
+// camera clamp uses groundClear() so the eye can never sink into a roll the CPU can't see.
+function groundClear(x, z) { const lp = Math.hypot(x, z), k = Math.min(1, Math.max(0, (lp - 600) / 1900)); return terrainH(x, z) + 62 * k * k * (3 - 2 * k); }
+function terrainH(x, z) { // JS twin of terrainH (without the small fbm roll) — used to place trees
+  const S0 = worldU.uShape.value, dx = (x + 2000) / (x < -2000 ? 2300 : 4000 + 1000 * S0), dz = (z + 4200) / (1500 + 1000 * S0), ex = (x - 4200) / 3800, ez = (z + 7600) / 1600;
+  let bl = 0; const S = worldU.uShape.value;
+  if (S > 0) { const g = (cx, cz, sx, sz) => { const a = (x - cx) / sx, b = (z - cz) / sz; return Math.exp(-(a * a + b * b)); };
+    const lp = Math.hypot(x, z), k = Math.min(1, Math.max(0, (lp - 700) / 1200)), kk = k * k * (3 - 2 * k);
+    bl = S * ((240 * g(-1200, -2600, 4200, 2200) + 230 * g(2100, 900, 2300, 1500) - 70 * g(-900, 300, 2600, 520)) * kk); }
+  return worldU.uHill.value * ((900 - 160 * S0) * Math.exp(-(dx * dx + dz * dz)) + 520 * Math.exp(-(ex * ex + ez * ez)) + bl);
+}
+
+// ───────────────────────── Specular anti-aliasing ─────────────────────────
+// Thin blades, leaf edges and ripples have normals that change faster than a pixel; their highlights alias into
+// sparkle. Widen the GGX lobe by the screen-space normal variance (Kaplanyan 2016 / Tokuyoshi 2019):
+// α² ← α² + min(2σ², κ). Inserted right after three.js computes roughnessFactor.
+const SPEC_AA = `#include <roughnessmap_fragment>
+  { vec3 nDx = dFdx(vNormal), nDy = dFdy(vNormal);
+    float sigma2 = 0.5 * (dot(nDx, nDx) + dot(nDy, nDy));
+    float a2 = roughnessFactor * roughnessFactor;
+    roughnessFactor = sqrt(clamp(a2 + min(2.0 * sigma2, 0.18), 0.0, 1.0)); }`;
+
+// ───────────────────────── Renderer / scene ─────────────────────────
+const app = document.getElementById('app');
+const renderer = new THREE.WebGLRenderer({ antialias: startTier >= 1, powerPreference: 'high-performance', preserveDrawingBuffer: !!window.__test });
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+app.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0xbcd0dd, 0.006);
+const camera = new THREE.PerspectiveCamera(27, innerWidth / innerHeight, 0.05, 16000);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.addEventListener('start', () => { if (typeof dirS !== 'undefined') dirS.userUntil = performance.now() + 6000; }); controls.dampingFactor = 0.07; controls.autoRotateSpeed = 0.35;
+controls.maxPolarAngle = Math.PI * 0.62;
+
+const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x3a4a1c, 0.75); scene.add(hemi);
+const sunLight = new THREE.DirectionalLight(0xfff1dc, 2.6);
+sunLight.shadow.bias = -0.0004; sunLight.shadow.normalBias = 0.02;
+scene.add(sunLight, sunLight.target);
+
+const groundGeo = new THREE.PlaneGeometry(30000, 30000, 320, 320); groundGeo.rotateX(-Math.PI / 2);
+const groundMat = new THREE.MeshStandardMaterial({ roughness: 0.85, metalness: 0, envMapIntensity: 0.55 });
+groundMat.onBeforeCompile = (s) => {
+  Object.assign(s.uniforms, worldU);
+  s.vertexShader = WORLD_GLSL + 'varying vec2 vGW;\n' + s.vertexShader
+    .replace('#include <begin_vertex>', `vec3 transformed = position; transformed.y = terrainH(position.xz) - 0.3; vGW = position.xz;`)
+    .replace('#include <beginnormal_vertex>', `float e = 30.0; vec3 objectNormal = normalize(vec3(terrainH(position.xz - vec2(e,0.)) - terrainH(position.xz + vec2(e,0.)), 2.0*e, terrainH(position.xz - vec2(0.,e)) - terrainH(position.xz + vec2(0.,e))));`);
+  s.fragmentShader = WORLD_GLSL + 'varying vec2 vGW;\n' + s.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 gp = vGW;
+      float th = terrainH(gp);
+      // Vineyard rows, 2.4 m apart: across the flat foreground, and up-and-down the slope on the hill.
+      // Antialiased: as rows foreshorten below a pixel they fade to their average colour, so no moiré.
+      // Flat ground: straight rows 2.4 m apart (the autumn photo's foreground). On the hill: contour rows.
+      float hillW = smoothstep(40.0, 180.0, th);
+      #define ROWV(q) mix((q).y / 240.0 + sin((q).x * 0.0005) * 0.25, (q).x / 90.0 + sin((q).y * 0.0011) * 0.2, hillW)
+      float rv = ROWV(gp);
+      vec2 rg = vec2(ROWV(gp + vec2(1.0, 0.0)) - rv, ROWV(gp + vec2(0.0, 1.0)) - rv);   // world gradient across the rows
+      vec2 across = normalize(rg + 1e-6), along = vec2(-across.y, across.x);
+      float rid = floor(rv), rf = fract(rv) - 0.5, side = sign(rf);
+      // Each row is a line of separate plants, ~1 m apart, of varying vigour, with the odd missing vine; and each
+      // row has its own width and tint, so the slope reads as planted rows rather than a printed stripe pattern.
+      float sAlong = dot(gp, along) / mix(100.0, 34.0, hillW);
+      float plant = vnoise(vec2(rid * 7.31, sAlong)), rowH = h12(vec2(rid, 3.1));
+      float halfW = (0.26 + 0.12 * rowH + 0.14 * plant) * (0.35 + 0.65 * smoothstep(0.02, 0.1, vnoise(vec2(rid * 3.7, sAlong * 0.21))));   // a weak vine, never a hole
+      float fw = fwidth(rv) * 2.5;                                                  // softer: rows are fuzzy foliage
+      float row = abs(rf) * 2.0;
+      float vine = 1.0 - smoothstep(halfW * 2.0 - fw, halfW * 2.0 + fw, row);
+      // Canopy relief: rounded hedge profile → a normal tilted across the row; the side facing the sun is lit,
+      // the far side and the row floor are in its shade. Fades out with the stripes when they go sub-pixel.
+      float prof = clamp(1.0 - row / max(halfW * 2.0, 1e-3), 0.0, 1.0);
+      vec2 tilt = across * side * (1.0 - prof) * 0.9;
+      float relief = 1.0 + 0.45 * dot(tilt, normalize(uSunW.xz + 1e-5)) * vine - 0.22 * (1.0 - vine) * smoothstep(0.0, 1.0, halfW * 3.0 - row);
+      float far = smoothstep(0.05, 0.35, fw);
+      vine = mix(vine, halfW * 2.0, far); relief = mix(relief, 1.0, far);
+      float n = fbm(gp * 0.0016), n2 = fbm(gp * 0.006 + 7.0);
+      vec3 autumnLeaf = mix(mix(vec3(0.52, 0.40, 0.07), vec3(0.46, 0.24, 0.05), n), vec3(0.30, 0.07, 0.05), smoothstep(0.66, 0.82, n2) * 0.45 * (1.0 - 0.6 * hillW));
+      autumnLeaf = mix(autumnLeaf, vec3(0.24, 0.12, 0.10), smoothstep(0.55, 0.75, n) * 0.5);   // bare, purple-brown canes
+      autumnLeaf = mix(autumnLeaf, vec3(0.26, 0.17, 0.09), smoothstep(200.0, 620.0, th) * 0.25 * uAutumn);   // upper slope: leaves mostly dropped
+      vec3 summerLeaf = mix(vec3(0.07, 0.17, 0.025), vec3(0.16, 0.22, 0.04), n);
+      vec3 leaf = mix(summerLeaf, autumnLeaf, uAutumn);
+      vec3 between = mix(vec3(0.05, 0.10, 0.025), vec3(0.11, 0.17, 0.05), n2);                // cover crop between rows
+      between = mix(between, mix(vec3(0.30, 0.26, 0.13), vec3(0.22, 0.20, 0.10), n2), smoothstep(20.0, 120.0, th) * uAutumn * 0.85);   // hill: dry sward and soil
+      // Bliss green: emerald / yellow-green patches, matching the average colour of the near grass tips.
+      vec3 bliss = mix(vec3(0.05, 0.21, 0.015), vec3(0.15, 0.36, 0.03), smoothstep(0.3, 0.7, n));
+      bliss = mix(bliss, vec3(0.24, 0.40, 0.05), smoothstep(0.6, 0.8, n2) * 0.45);
+      // Lawn texture for the middle distance (5–40 m): blade-scale streaks and clumps, filtered out once sub-pixel.
+      float lf = fwidth(gp.x * 0.25);
+      float lawn = (vnoise(gp * vec2(0.9, 0.25)) - 0.5) * (1.0 - smoothstep(0.2, 0.8, lf)) + (vnoise(gp * 0.06) - 0.5) * 0.6 * (1.0 - smoothstep(0.3, 1.5, fwidth(gp.x * 0.06)));
+      bliss *= 1.0 + lawn * 0.35;
+      vec3 base = mix(bliss, mix(between, leaf, mix(0.6, vine, uAutumn)), uAutumn);
+      // Vineyard only on the upper-right slope of the main hill, with a ragged edge.
+      float vmask = uVine * smoothstep(330.0, 480.0, th + (fbm(gp * 0.002) - 0.5) * 200.0) * smoothstep(-1900.0, -500.0, gp.x);
+      // Autumn: the whole valley is vineyard, except a green strip of meadow at the foot of the hill.
+      float strip = smoothstep(-2700.0, -2560.0, gp.y) * (1.0 - smoothstep(-2080.0, -1950.0, gp.y));
+      vmask = max(vmask, uAutumn * (1.0 - strip));
+      vec3 rowLeaf = autumnLeaf * (0.88 + 0.24 * rowH) * (0.9 + 0.2 * plant);
+      vec3 vy = mix(mix(between * 0.9, autumnLeaf * 0.8, uAutumn), rowLeaf, vine) * relief;
+      diffuseColor.rgb = mix(base, vy, vmask);
+      // Under the modelled foreground vines the ground is cover-crop grass (the vines themselves are geometry).
+      float fore3d = uAutumn * smoothstep(-560.0, -800.0, gp.y) * smoothstep(-2100.0, -1850.0, gp.y) * smoothstep(-3500.0, -3200.0, gp.x) * smoothstep(-400.0, -700.0, gp.x) * (0.7 + 0.3 * n2);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.11, 0.13, 0.05), vec3(0.19, 0.18, 0.08), n2), fore3d);
+      // Under a dense canopy the soil is shaded and littered: darker, browner, clumpy — near the camera only,
+      // where real blades stand on it; further out the ground stands in for the grass tops themselves.
+      float cd = length(vGW - cameraPosition.xz);
+      float under = max(1.0 - smoothstep(45.0, 110.0, cd), (1.0 - smoothstep(110.0, 420.0, cd)) * 0.4) * (1.0 - vmask);
+      diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.05, 0.07, 0.02), vec3(0.11, 0.10, 0.05), fbm(gp * 0.08)), under * 0.85);
+      // Wind on the hill: gusts bend the grass and flash its paler blade sides — the same gust field the near
+      // blades use, so a wave you see rolling over the slope reaches the grass at your feet.
+      float wv = G(gp * 0.0035 - uWindDir * uWorldTime * 0.25), wv2 = G(gp * 0.018 - uWindDir * uWorldTime * 0.9);
+      diffuseColor.rgb *= 1.0 + uWind * ((wv - 0.5) * 0.36 + (wv2 - 0.5) * 0.14) * (1.0 - 0.6 * vmask) * (1.0 - under);
+      // Wildflowers in the lawn (Bliss): sparse 1–2 cm yellow dots, only where they're at least ~1 px.
+      vec2 fc = floor(gp / 24.0), fo = gp - (fc + 0.5) * 24.0 - (h22(fc) - 0.5) * 18.0;
+      float fl = step(0.9, h12(fc + 3.7)) * (1.0 - smoothstep(0.8, 1.6, length(fo))) * (1.0 - smoothstep(0.6, 2.0, fwidth(gp.x)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.80, 0.10), fl * (1.0 - uAutumn) * (1.0 - vmask));`)
+    .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+      // Far grass as a surface: gusts lay blades over, exposing their glossy flanks → lower roughness → a silver
+      // Fresnel sheen of sky rolls across the slope with each wave. Under the canopy near the camera: matte soil.
+      roughnessFactor = mix(clamp(0.86 - 0.42 * uWind * (wv - 0.3), 0.45, 0.95), 1.0, max(under, vmask * 0.7));`)
+    .replace('#include <opaque_fragment>', `outgoingLight *= mix(0.42 - 0.24 * uAutumn, 1.0 + 0.45 * uAutumn, cloudLit(vGW));\n#include <opaque_fragment>`);
+};
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.receiveShadow = true; ground.frustumCulled = false; scene.add(ground); ground.layers.enable(1);
+
+// Foliage: per-leaf-cluster shading on any blob mesh. Cells of `cell` size get their own normal tilt and
+// brightness, and a few go dark (gaps between leaves) — so a smooth blob reads as a mass of leaves, not a rock.
+function leafy(mat, cell) {
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'varying vec3 vLW;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vec4 lwp = vec4(transformed, 1.0);
+      #ifdef USE_INSTANCING
+        lwp = instanceMatrix * lwp;
+      #endif
+      vLW = (modelMatrix * lwp).xyz;`);
+    sh.fragmentShader = `varying vec3 vLW;
+      float lh(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+      float vn3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+        return mix(mix(mix(lh(i), lh(i + vec3(1,0,0)), f.x), mix(lh(i + vec3(0,1,0)), lh(i + vec3(1,1,0)), f.x), f.y),
+                   mix(mix(lh(i + vec3(0,0,1)), lh(i + vec3(1,0,1)), f.x), mix(lh(i + vec3(0,1,1)), lh(i + vec3(1,1,1)), f.x), f.y), f.z); }\n` + sh.fragmentShader
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        vec3 lq = vLW / ${cell.toFixed(1)};
+        float l1 = vn3(lq), l2 = vn3(lq * 2.7 + 9.1);
+        diffuseColor.rgb *= 0.6 + 0.65 * l1;                                   // leaf clusters, lit and shaded
+        diffuseColor.rgb *= mix(0.32, 1.0, smoothstep(0.18, 0.34, l2));        // dark gaps between leaves`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec3 lq2 = vLW / ${cell.toFixed(1)};
+        normal = normalize(normal + (vec3(vn3(lq2 + 3.1), vn3(lq2 + 7.7), vn3(lq2 + 1.9)) - 0.5) * 1.6);`);
+  };
+  return mat;
+}
+
+// Oaks: noise-displaced blobs, sized ~6–12 m. Bliss: a few on the far ridge. Autumn photo: a clump on the crest.
+const treeGroup = new THREE.Group(), crestTrees = new THREE.Group(); scene.add(treeGroup, crestTrees);
+function makeOaks(group, count, x0, xr, z0, zr, seedV, Hmin, Hr) {
+  const blob = new THREE.IcosahedronGeometry(1, 3), p = blob.attributes.position, v = new THREE.Vector3();
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = 1 + 0.18 * Math.sin(v.x * 5.1 + v.y * 3.7) * Math.cos(v.z * 4.3 - v.y * 2.1); v.multiplyScalar(k); p.setXYZ(i, v.x, v.y * 0.8, v.z); }
+  blob.computeVertexNormals();
+  const leafMat = leafy(new THREE.MeshStandardMaterial({ color: 0x2a4a1e, roughness: 1 }), 34);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x241c16, roughness: 1 });
+  const trunk = new THREE.CylinderGeometry(0.5, 0.8, 1, 6);
+  let seed = seedV; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < count; t++) {
+    const x = x0 + rnd() * xr, z = z0 + rnd() * zr, y = terrainH(x, z) - 20, H = Hmin + rnd() * Hr;
+    const tr = new THREE.Mesh(trunk, trunkMat); tr.scale.set(18, H * 0.5, 18); tr.position.set(x, y + H * 0.25, z); group.add(tr);
+    for (let b = 0; b < 5; b++) {
+      const m = new THREE.Mesh(blob, leafMat), r = H * (0.22 + rnd() * 0.14);
+      m.scale.setScalar(r); m.position.set(x + (rnd() - .5) * H * 0.5, y + H * (0.55 + rnd() * 0.3), z + (rnd() - .5) * H * 0.4); group.add(m);
+    }
+  }
+}
+makeOaks(treeGroup, 11, 2700, 1900, -7900, 600, 7, 550, 350);
+treeGroup.traverse(o => o.layers.enable(1));
+makeOaks(crestTrees, 9, 250, 900, -4550, 300, 31, 320, 220);
+// Summer meadow horizon: a hedgerow of field trees 50–90 m off, instanced (2 draw calls for ~60 trees), so the
+// flat field has a skyline, the pond has something to mirror, and the fog has something to turn blue.
+const meadowTrees = new THREE.Group(); scene.add(meadowTrees);
+{
+  // A field boundary as it actually reads from a meadow: one continuous HEDGEROW along a wandering line, 2.5–4.5 m
+  // tall, with a darker understory at its foot (no ruled base line), the odd field gap, and standard trees rising
+  // out of it at irregular spacing and 0.6–1.5× height — trunks mostly buried in the hedge, crowns merging with it.
+  // Instanced lobes: low-poly for the hedge (far, fogged), finer for tree crowns. ~165k tris, 4 draw calls.
+  const lobe = (detail) => { const g = new THREE.IcosahedronGeometry(1, detail), p = g.attributes.position, v = new THREE.Vector3();
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = 1 + 0.1 * Math.sin(v.x * 7.1 + v.y * 5.7) * Math.cos(v.z * 6.3 - v.y * 4.1); v.multiplyScalar(k); p.setXYZ(i, v.x, v.y * 0.8, v.z); }
+    g.computeVertexNormals(); return g; };
+  let seed = 77; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const path = (a) => 6200 + 1100 * Math.sin(a * 3.1 + 0.4) + 450 * Math.sin(a * 7.3 + 1.1);     // distance of the hedge line at bearing a
+  const gap = (a) => Math.sin(a * 9.0 + 2.0) > 0.94;                                                // field gates
+  const hedgeH = (a) => 250 + 200 * (0.5 + 0.5 * Math.sin(a * 13.0 + 0.7)) * (0.7 + 0.3 * Math.sin(a * 31.0));
+  const A0 = -2.2, A1 = 0.4, HN = 230, UN = 170, TN = 28, TPER = 12;
+  const leafMat = leafy(new THREE.MeshStandardMaterial({ color: 0x56802c, roughness: 0.95 }), 34);
+  const hedge = new THREE.InstancedMesh(lobe(1), leafMat, HN * 3 + UN);
+  const crowns = new THREE.InstancedMesh(lobe(2), leafMat, TN * TPER);
+  const trunks = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.5, 0.8, 1, 6), new THREE.MeshStandardMaterial({ color: 0x2c231b, roughness: 1 }), TN);
+  const mt = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(), P = new THREE.Vector3(), S = new THREE.Vector3();
+  let hk = 0;
+  const put = (mesh, i, x, y, z, sx, sy, sz, shade) => { mt.compose(P.set(x, y, z), q, S.set(sx, sy, sz)); mesh.setMatrixAt(i, mt);
+    mesh.setColorAt(i, c.setRGB(shade, shade * (0.95 + rnd() * 0.1), shade * (0.78 + rnd() * 0.08))); };
+  for (let i = 0; i < HN; i++) {
+    const a = A0 + (i + rnd() * 0.6) / HN * (A1 - A0); if (gap(a)) continue;
+    const R = path(a), h = hedgeH(a);
+    for (let j = 0; j < 3; j++) {                       // three stacked lobes make a rounded hedge section
+      const r = h * (0.35 + rnd() * 0.18), rr = R + (rnd() - 0.5) * 160, y = h * (0.16 + j * 0.27) + (rnd() - 0.5) * 30;
+      put(hedge, hk++, Math.sin(a) * rr, y, -Math.cos(a) * rr, r * 1.25, r, r * 1.1, (0.8 + 0.22 * j) * (0.9 + rnd() * 0.2));
+    }
+  }
+  for (let i = 0; i < UN; i++) {                        // understory / nettles at the foot, on the field side
+    const a = A0 + (i + rnd()) / UN * (A1 - A0); if (gap(a)) continue;
+    const rr = path(a) - 140 - rnd() * 120, r = 70 + rnd() * 60;
+    put(hedge, hk++, Math.sin(a) * rr, r * 0.35, -Math.cos(a) * rr, r * 1.4, r, r * 1.2, 0.62 + rnd() * 0.14);
+  }
+  hedge.count = hk;
+  let ck = 0;
+  for (let t = 0; t < TN; t++) {
+    let a = A0 + (t + 0.15 + rnd() * 0.7) / TN * (A1 - A0); if (gap(a)) a += 0.03;
+    const R = path(a) + (rnd() - 0.5) * 120, x = Math.sin(a) * R, z = -Math.cos(a) * R;
+    const H = 1000 * (0.6 + rnd() * 0.9), W = H * (0.65 + rnd() * 0.35), base = hedgeH(a) * 0.75;
+    mt.compose(P.set(x, H * 0.25, z), q, S.set(H * 0.045, H * 0.5, H * 0.045)); trunks.setMatrixAt(t, mt);
+    for (let b = 0; b < TPER; b++) {
+      const u = rnd() * 6.283, w = rnd() * 2 - 1, sh = Math.sqrt(1 - w * w), up = 0.5 + 0.5 * w;
+      const r = H * (0.15 + rnd() * 0.08) * (1.15 - 0.3 * Math.abs(w)), cy = Math.max(base + r * 0.6, H * (0.58 + w * 0.2));
+      put(crowns, ck++, x + Math.cos(u) * sh * W * 0.34, cy, z + Math.sin(u) * sh * W * 0.28, r, r, r, (0.6 + 0.55 * up) * (0.9 + rnd() * 0.2));
+    }
+  }
+  meadowTrees.add(hedge, crowns, trunks); meadowTrees.visible = false;
+  meadowTrees.traverse(o => o.layers.enable(1));
+}
+crestTrees.traverse(o => o.layers.enable(1));
+
+// Autumn foreground: 3D vine rows on trellises (≈1.2 m canopy, rows 2.4 m apart, posts every 1.8 m), only near
+// the autumn photograph's viewpoint — the ground shader carries the rows everywhere else.
+const vineyard = new THREE.Group(); scene.add(vineyard);
+{
+  const g = new THREE.IcosahedronGeometry(1, 2), p = g.attributes.position, v = new THREE.Vector3(), col = [];
+  // (leafy clumps: many small displaced blobs read as foliage; big blobs read as rocks)
+  for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i); const k = 1 + 0.1 * Math.sin(v.x * 5.3 + v.z * 4.1) * Math.cos(v.y * 4.7 - v.x * 3.3); v.multiplyScalar(k); p.setXYZ(i, v.x * 1.3, v.y * 0.75, v.z * 0.8);
+    const sp = 0.7 + 0.5 * Math.abs(Math.sin(i * 12.9898) * 43758.5453 % 1); col.push(sp, sp, sp); }   // leafy light/dark speckle
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  const rows = [], z0 = -880, nRows = 5, x0 = -3300, x1 = -600;
+  for (let r = 0; r < nRows; r++) rows.push(z0 - r * 240);
+  const perRow = Math.floor((x1 - x0) / 9), total = rows.length * perRow;
+  const canopy = new THREE.InstancedMesh(g, leafy(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), 2.6), total);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color(); let k = 0, sd = 5;
+  const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const pal = [[0.62, 0.48, 0.08], [0.66, 0.54, 0.12], [0.56, 0.32, 0.05], [0.50, 0.13, 0.05], [0.36, 0.10, 0.09], [0.30, 0.34, 0.07]];
+  for (const z of rows) for (let i = 0; i < perRow; i++) {
+    const x = x0 + i * 9 + rnd() * 8, gap = Math.sin(x * 0.011 + z) > 0.93;          // occasional bare gaps
+    const sc = gap ? 0.0001 : 13 + rnd() * 13;
+    q.setFromEuler(new THREE.Euler(0, rnd() * 6.28, 0));
+    m.compose(new THREE.Vector3(x, 78 + rnd() * 50, z + (rnd() - .5) * 26), q, new THREE.Vector3(sc, sc * (0.8 + rnd() * 0.4), sc));
+    canopy.setMatrixAt(k, m);
+    // Same per-plant turning as the near leaves: neighbouring blobs share a tint; red only on the most-turned plants.
+    const tq = x / 150 + z * 0.031, ti = Math.floor(tq), tf = tq - ti, sm = tf * tf * (3 - 2 * tf);
+    const hsh = (n) => { const v = Math.sin(n * 127.1 + z * 0.17) * 43758.5453; return v - Math.floor(v); };
+    const turn = Math.min(0.999, Math.max(0, hsh(ti) * (1 - sm) + hsh(ti + 1) * sm + (rnd() - 0.5) * 0.2));
+    const pi = turn < 0.12 ? 5 : turn < 0.45 ? 0 : turn < 0.7 ? 1 : turn < 0.9 ? 2 : turn < 0.97 ? 3 : 4, pc = pal[pi], j = 0.85 + rnd() * 0.25;
+    canopy.setColorAt(k++, c.setRGB(pc[0] * j, pc[1] * j, pc[2] * j));
+  }
+  canopy.frustumCulled = false; vineyard.add(canopy);
+
+  // Individual grape leaves over the near rows. Each is a quad whose shape is cut in the shader: five palmate
+  // lobes, a notch at the petiole, a serrated margin, darker veins, browning edges. Leaves sit on the canopy's
+  // outer surface facing out and up (toward the light), and flutter in the shared wind field. The blobs beneath
+  // become the shaded interior of the canopy, so gaps between leaves look deep rather than see-through.
+  const LEAF_ROWS = 3, LEAVES_PER_ROW = 22000, leafGeo = new THREE.PlaneGeometry(1, 1);
+  const leafMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, roughness: 0.62, envMapIntensity: 0.5 });
+  leafMat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, worldU); sh.uniforms.uSunCol = skyU.uSunCol;
+    sh.vertexShader = WORLD_GLSL + 'varying vec2 vLeaf;\n' + sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+      vLeaf = uv;
+      vec3 ip = vec3(instanceMatrix[3]);
+      float g = G(ip.xz * 0.018 - uWindDir * uWorldTime * 0.9);
+      float fl = sin(uWorldTime * (5.0 + fract(ip.x * 0.37) * 4.0) + ip.x * 0.7 + ip.z * 0.3) * 0.12;
+      transformed.z += (g * 0.5 + fl) * uWind * uv.y * 0.45;      // tips flutter more than the petiole`);
+    sh.fragmentShader = 'varying vec2 vLeaf;\n' + sh.fragmentShader.replace('#include <roughnessmap_fragment>', SPEC_AA).replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 c = vLeaf - vec2(0.5, 0.46); float r = length(c), a = atan(c.x, c.y);
+      float lobe = 0.43 * (0.80 + 0.20 * cos(5.0 * a)) * (1.0 - 0.45 * smoothstep(2.5, 3.14, abs(a)));
+      lobe += 0.013 * sin(42.0 * a);                                         // serrated margin
+      if (r > lobe) discard;
+      float vein = 1.0; for (int k = 0; k < 5; k++) { float va = (float(k) - 2.0) * 1.0; vein = min(vein, abs(sin(a - va)) * r); }
+      diffuseColor.rgb *= mix(0.72, 1.0, smoothstep(0.004, 0.014, vein));
+      float rim = smoothstep(0.62, 1.0, r / lobe);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.30, 0.16, 0.06), rim * 0.55);`).replace('#include <opaque_fragment>', `
+      // Back-light: a thin leaf between the eye and the sun glows its own colour (veins stay darker).
+      vec3 sunV = normalize((viewMatrix * vec4(uSunW, 0.0)).xyz);
+      float bl = pow(max(dot(-normalize(vViewPosition), sunV), 0.0), 4.0) * (1.0 - uOvercast * 0.6);
+      outgoingLight += diffuseColor.rgb * uSunCol * bl * 0.9;
+      #include <opaque_fragment>`);
+    sh.fragmentShader = 'uniform vec3 uSunCol; uniform vec3 uSunW; uniform float uOvercast;\n' + sh.fragmentShader;
+  };
+  const leaves = new THREE.InstancedMesh(leafGeo, leafMat, LEAF_ROWS * LEAVES_PER_ROW);
+  const lpal = [[0.70, 0.55, 0.09], [0.76, 0.62, 0.16], [0.62, 0.38, 0.06], [0.56, 0.20, 0.06], [0.36, 0.14, 0.08], [0.32, 0.38, 0.08]];
+  const nrm = new THREE.Vector3(), tng = new THREE.Vector3(), bit = new THREE.Vector3(), rv = new THREE.Vector3(), pos = new THREE.Vector3(), basis = new THREE.Matrix4(), scl = new THREE.Matrix4();
+  k = 0;
+  for (let ri = 0; ri < LEAF_ROWS; ri++) for (let i = 0; i < LEAVES_PER_ROW; i++) {
+    const z = rows[ri], x = x0 + rnd() * (x1 - x0);
+    if (Math.sin(x * 0.011 + z) > 0.93) { i--; continue; }                   // keep the canopy's bare gaps
+    const phi = -0.35 + rnd() * (Math.PI + 0.7), ry = 34 + rnd() * 10, rz = 24 + rnd() * 8, rad = 1 - Math.pow(rnd(), 1.8) * 0.75;   // denser toward the outside
+    pos.set(x, 92 + Math.sin(phi) * ry * rad, z + Math.cos(phi) * rz * rad);
+    nrm.set((rnd() - .5) * 0.6, Math.sin(phi) / ry + 0.012, Math.cos(phi) / rz).normalize();
+    rv.set(rnd() - .5, 1.2, rnd() - .5).normalize();
+    tng.crossVectors(rv, nrm).normalize(); bit.crossVectors(nrm, tng);
+    basis.makeBasis(tng, bit, nrm).setPosition(pos);
+    const sz = 9 + rnd() * 7; scl.makeScale(sz, sz, sz);
+    leaves.setMatrixAt(k, basis.multiply(scl));
+    // Colour by PLANT, not by leaf: each vine (~1.5 m) turns at its own rate, so neighbours share a tint, from
+    // late yellow-green through gold to ochre; red only on the rare most-turned plant. Leaves deeper in the canopy
+    // and lower down sit in its shade. This is what makes it read as foliage rather than confetti.
+    const tq = x / 150 + ri * 7.3, ti = Math.floor(tq), tf = tq - ti, sm = tf * tf * (3 - 2 * tf);
+    const hsh = (n) => { const v = Math.sin(n * 127.1 + ri * 311.7) * 43758.5453; return v - Math.floor(v); };
+    const turn = Math.min(1, Math.max(0, hsh(ti) * (1 - sm) + hsh(ti + 1) * sm + (rnd() - 0.5) * 0.22));
+    const ramp = [[0.42, 0.44, 0.10], [0.70, 0.55, 0.09], [0.76, 0.60, 0.15], [0.64, 0.40, 0.07], [0.55, 0.22, 0.07]];
+    const tt = Math.min(3.999, turn * (turn > 0.9 ? 4 : 3.4)), i0 = Math.floor(tt), fr = tt - i0, A = ramp[i0], B = ramp[i0 + 1];
+    const depth = (0.5 + 0.5 * rad) * (0.78 + 0.22 * (0.5 + 0.5 * Math.sin(phi))), j = depth * (0.9 + rnd() * 0.16);
+    leaves.setColorAt(k++, c.setRGB((A[0] + (B[0] - A[0]) * fr) * j, (A[1] + (B[1] - A[1]) * fr) * j, (A[2] + (B[2] - A[2]) * fr) * j));
+  }
+  leaves.frustumCulled = false; vineyard.add(leaves); vineyard.userData.leaves = leaves;
+  // Near rows: no blobs — open canopy of leaves on wood, ground and posts visible through it, as in the photo.
+  for (let i = 0; i < LEAF_ROWS * perRow; i++) { canopy.getMatrixAt(i, m); m.scale(new THREE.Vector3(1e-4, 1e-4, 1e-4)); canopy.setMatrixAt(i, m); }
+  canopy.instanceMatrix.needsUpdate = true;
+  // Wood: a trunk every 1.5 m, a cordon along the lower wire, and canes rising from it.
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5b4636, roughness: 0.95 }), cyl = new THREE.CylinderGeometry(1, 1, 1, 5);
+  cyl.translate(0, 0.5, 0);
+  const nT = Math.ceil((x1 - x0) / 150), nC = Math.ceil((x1 - x0) / 11), wood = new THREE.InstancedMesh(cyl, woodMat, LEAF_ROWS * (nT + nC + 1));
+  let w = 0; const up = new THREE.Vector3(0, 1, 0), dir = new THREE.Vector3();
+  for (let ri = 0; ri < LEAF_ROWS; ri++) { const z = rows[ri];
+    for (let t = 0; t < nT; t++) { m.compose(new THREE.Vector3(x0 + t * 150 + rnd() * 20, 0, z), q.identity(), new THREE.Vector3(3.2, 82, 3.2)); wood.setMatrixAt(w++, m); }
+    q.setFromUnitVectors(up, dir.set(1, 0, 0)); m.compose(new THREE.Vector3(x0, 80, z), q, new THREE.Vector3(2.2, x1 - x0, 2.2)); wood.setMatrixAt(w++, m);
+    for (let t = 0; t < nC; t++) { q.setFromUnitVectors(up, dir.set((rnd() - .5) * 0.35, 1, (rnd() - .5) * 0.4).normalize());
+      m.compose(new THREE.Vector3(x0 + t * 11 + rnd() * 6, 80, z + (rnd() - .5) * 8), q, new THREE.Vector3(0.7, 26 + rnd() * 30, 0.7)); wood.setMatrixAt(w++, m); }   // canes stay inside the canopy
+  }
+  wood.count = w; wood.frustumCulled = false; vineyard.add(wood);
+  const posts = new THREE.InstancedMesh(new THREE.CylinderGeometry(3.5, 4, 1, 5), new THREE.MeshStandardMaterial({ color: 0x4a3e34, roughness: 1 }), rows.length * Math.ceil((x1 - x0) / 180));   // weathered posts
+  k = 0;
+  for (const z of rows) for (let x = x0; x < x1; x += 180) { m.compose(new THREE.Vector3(x, 75, z), q.identity(), new THREE.Vector3(1, 150, 1)); posts.setMatrixAt(k++, m); }
+  posts.count = k; vineyard.add(posts);
+  // Trellis wire, as thin tubes between the end posts of each row.
+  const wireMat = new THREE.MeshStandardMaterial({ color: 0x3a3632, roughness: 0.6, metalness: 0.4 });
+  for (const z of rows) for (const y of [95, 135]) { const w = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, x1 - x0, 4), wireMat); w.rotation.z = Math.PI / 2; w.position.set((x0 + x1) / 2, y, z); vineyard.add(w); }
+}
+
+// ───────────────────────── Sky: Rayleigh gradient + Mie sun glow ─────────────────────────
+const env = { scene: 'bliss', sunElev: 40, sunAz: 20, wind: 0.6, grassH: 140, density: 1, haze: 1 };
+const PRESETS = {
+  bliss:  { sunElev: 42, sunAz: 20, wind: 0.7, grassH: 140, haze: 1, hill: 1, autumn: 0, vine: 0, overcast: 0, clouds: 0.6, fog: 0.00005, sat: 1.22, exposure: 0.9,
+            zenith: [0.006, 0.05, 0.42], horizon: [0.32, 0.50, 0.84] },
+  autumn: { sunElev: 16, sunAz: 297, wind: 0.5, grassH: 110, haze: 1.0, hill: 1, autumn: 1, vine: 1, overcast: 0.8, clouds: 0, fog: 0.00008, sat: 1.1, exposure: 1.08,
+            zenith: [0.60, 0.63, 0.69], horizon: [0.90, 0.91, 0.93] },
+  // Fly-scale meadow: the fog used to be tuned for a 2 m world (0.0045) and turned anything past ~5 m white.
+  // Now it is aerial perspective for a real field: a treeline 60–90 m off goes soft blue, not white.
+  meadow: { sunElev: 24, sunAz: 215, wind: 0.8, grassH: 160, haze: 1, hill: 0, autumn: 0, vine: 0, overcast: 0, clouds: 0.45, fog: 0.00011, sat: 1.12, exposure: 0.95, pond: 1,
+            zenith: [0.03, 0.12, 0.46], horizon: [0.34, 0.48, 0.70] },
+};
+let presetFog = PRESETS.bliss.fog;
+worldU.uSunW.value = new THREE.Vector3();
+const sunDir = new THREE.Vector3();
+const skyU = { ...worldU, uSun: { value: sunDir }, uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uSunCol: { value: new THREE.Color() }, uGround: { value: new THREE.Color(0x3c4a26) } };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(12000, 48, 24), new THREE.ShaderMaterial({
+  uniforms: skyU, side: THREE.BackSide, depthWrite: false, fog: false,
+  vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); vec4 p = projectionMatrix * modelViewMatrix * vec4(position,1.); gl_Position = p.xyww; }`,
+  fragmentShader: WORLD_GLSL + `uniform vec3 uSun, uZenith, uHorizon, uSunCol, uGround; varying vec3 vDir;
+    void main(){
+      vec3 d = normalize(vDir); float h = d.y;
+      // Rayleigh: optical depth grows toward the horizon, so the sky pales and warms there.
+      vec3 col = mix(uHorizon, uZenith, pow(clamp(h, 0., 1.), 0.45));
+      col = mix(col, uGround * 0.9 + uHorizon * 0.1, smoothstep(0.0, -0.08, h));
+      // Mie: forward scattering from haze and pollen gives a glow and a halo around the sun.
+      float mu = max(dot(d, uSun), 0.);
+      col += uSunCol * (pow(mu, 900.) * 40. + pow(mu, 24.) * 0.35 + pow(mu, 4.) * 0.12);
+      // Overcast: a stratocumulus deck. Clouds are projected onto a plane overhead, so they compress toward
+      // the horizon (perspective); undersides are grey, thinner patches bright, with a pale blue gap low on one side.
+      vec2 cuv = d.xz / max(h + 0.04, 0.02) * 0.9 + vec2(uWorldTime * 0.006, uWorldTime * 0.002);
+      float c = fbm(cuv * 1.3), c2 = fbm(cuv * 4.1 + 3.0);
+      vec3 deck = mix(vec3(0.95, 0.955, 0.965), vec3(0.80, 0.815, 0.845), smoothstep(0.0, 0.5, h));
+      deck = mix(deck, vec3(0.58, 0.60, 0.66), smoothstep(0.38, 0.62, c + 0.2 * c2) * smoothstep(0.02, 0.25, h));
+      deck = mix(deck, vec3(0.66, 0.74, 0.86), (1.0 - smoothstep(0.0, 0.07, h)) * smoothstep(0.1, 0.9, d.x * 0.5 + 0.5) * 0.55);
+      deck += uSunCol * pow(mu, 12.) * 0.6;
+      deck = mix(deck, uGround * 0.9 + uHorizon * 0.1, smoothstep(0.0, -0.08, h));
+      col = mix(col, deck, uOvercast);
+      // Far ridge (the blue hills behind Bliss): a silhouette in the sky dome, hazed toward the horizon colour.
+      float az = atan(d.z, d.x);
+      float ridge = 0.004 + 0.016 * fbm(vec2(az * 5.0, 1.7)) + 0.008 * fbm(vec2(az * 17.0, 4.2));
+      float onR = (1.0 - smoothstep(ridge - 0.0015, ridge + 0.0015, h)) * smoothstep(-0.03, 0.0, h) * uHill;
+      vec3 ridgeC = mix(uHorizon * vec3(0.72, 0.8, 0.92), uZenith * 0.6 + uHorizon * 0.5, 0.25);
+      col = mix(col, ridgeC, onR * (1.0 - uOvercast * 0.4));
+      // Cumulus: the same layer that casts the ground shadows, seen from below (perspective packs it toward the horizon).
+      if (h > 0.0) {
+        vec2 uv = d.xz / (h + 0.012);
+        float fw = length(fwidth(uv)) * 1.7 * 3.3;                 // detail-octave cycles per pixel
+        float w = smoothstep(0.08, 0.45, fw);
+        float dens = cumulusSky(uv, w) * mix(0.55, 1.0, smoothstep(0.03, 0.22, h));   // lower sky: thinner, hazier
+        // Density toward the sun at two depths: deep inside a heap → grey base; sun-side edges → bright.
+        float s1 = cumulusSky(uv + uSunW.xz * 0.03, w), s2 = cumulusSky(uv + uSunW.xz * 0.08, w);
+        float self = s1 * 0.55 + s2 * 0.45;
+        vec3 top = vec3(1.12, 1.10, 1.06), baseC = vec3(0.62, 0.67, 0.77);
+        vec3 cl = mix(top, baseC, clamp(self * 0.9 + (1.0 - dens) * 0.1 - 0.1, 0.0, 1.0));
+        cl += uSunCol * pow(mu, 6.0) * 0.3;
+        float hz = smoothstep(0.0, 0.1, h);                        // dissolve into horizon haze
+        col = mix(col, mix(uHorizon, cl, hz), dens * smoothstep(0.0, 0.02, h));
+      }
+      gl_FragColor = vec4(col, 1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+sky.frustumCulled = false; sky.renderOrder = -1; scene.add(sky);
+
+// ───────────────────────── Reflection capture → probe ─────────────────────────
+// A cube capture of the far environment (sky, clouds, terrain, trees — layer 1 only, no grass or flies) taken
+// from 3 m above the area of interest, prefiltered with PMREM into roughness-indexed mips. Glossy materials read
+// it for their Fresnel-weighted specular; the raw (sharp) cube feeds water and the SSR fallback. Re-captured when
+// the light or scene changes, and every 15 s on capable tiers so drifting clouds show up in reflections.
+const probeRT = new THREE.WebGLCubeRenderTarget(128, { type: THREE.HalfFloatType, generateMipmaps: false });
+const cubeCam = new THREE.CubeCamera(1, 16000, probeRT);
+cubeCam.children.forEach(c => c.layers.set(1));
+const pmremGen = new THREE.PMREMGenerator(renderer);
+let probePM = null, lastCapture = -1e9;
+const probeUsers = [];
+function captureProbe() {
+  const tx = controls.target.x, tz = controls.target.z;
+  cubeCam.position.set(tx, terrainH(tx, tz) + 300, tz);
+  const prev = renderer.getRenderTarget();
+  cubeCam.update(renderer, scene);
+  const next = pmremGen.fromCubemap(probeRT.texture);
+  for (const m of probeUsers) { const had = !!m.envMap; m.envMap = next.texture; if (!had) m.needsUpdate = true; }
+  probePM?.dispose(); probePM = next;
+  renderer.setRenderTarget(prev);
+  lastCapture = performance.now();
+}
+sky.layers.enable(1); hemi.layers.enable(1); sunLight.layers.enable(1);
+
+// Colour temperature of sunlight by elevation: low sun ≈ 2500 K (amber), high sun ≈ 5800 K (white).
+function updateSun() {
+  const e = THREE.MathUtils.degToRad(env.sunElev), a = THREE.MathUtils.degToRad(env.sunAz);
+  sunDir.set(Math.cos(e) * Math.sin(a), Math.sin(e), Math.cos(e) * Math.cos(a)).normalize();
+  worldU.uSunW.value.copy(sunDir);
+  const t = THREE.MathUtils.smoothstep(env.sunElev, 2, 45);
+  const sunCol = new THREE.Color().setRGB(1, 0.55 + 0.4 * t, 0.28 + 0.62 * t);
+  skyU.uSunCol.value.copy(sunCol);
+  const P = PRESETS[env.scene];
+  if (P.zenith) { skyU.uZenith.value.setRGB(...P.zenith); skyU.uHorizon.value.setRGB(...P.horizon).lerp(new THREE.Color(1, .85, .7), (1 - t) * 0.4); }
+  else { skyU.uZenith.value.setRGB(0.20 + 0.05 * (1 - t), 0.38 + 0.08 * t, 0.70 + 0.1 * t); skyU.uHorizon.value.setRGB(0.88, 0.80 + 0.1 * t, 0.70 + 0.2 * t); }
+  postMat.uniforms.uSat.value = P.sat;
+  sunLight.color.copy(sunCol); sunLight.intensity = 1.2 + 2.2 * t;
+  hemi.color.copy(skyU.uZenith.value).lerp(new THREE.Color(1, 1, 1), 0.4); hemi.intensity = 0.45 + 0.4 * t;
+  scene.fog.color.copy(skyU.uHorizon.value).lerp(skyU.uZenith.value, 0.25);
+  const oc = worldU.uOvercast.value;
+  scene.fog.density = specimen ? 0 : presetFog * env.haze + 0.00004;
+  if (oc > 0.5) { scene.fog.color.setRGB(0.80, 0.82, 0.86); sunLight.intensity *= 1.15; hemi.color.setRGB(0.80, 0.83, 0.90); hemi.intensity = 0.75; }
+  renderer.toneMappingExposure = (0.85 + 0.25 * t) * (oc > 0.5 ? 1.05 : 1) * (P.exposure || 1);
+  grassU.uSunCol.value.copy(sunCol);
+  if (specimen) specimenLights();
+}
+
+// ───────────────────────── Baked cloud-shadow map ─────────────────────────
+// A 256² map of "fraction of sun reaching the ground", covering 200 m around the camera (and the hill),
+// re-rendered every other frame. The window snaps to whole texels so shadows don't shimmer as it follows.
+const bakeScene = new THREE.Scene(), bakeCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const bakeQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
+  uniforms: { ...worldU, uWin: { value: new THREE.Vector4() } }, depthTest: false, depthWrite: false,
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  fragmentShader: WORLD_GLSL + `uniform vec4 uWin; varying vec2 vUv;
+    void main(){ vec2 p = uWin.xy + (vUv - 0.5) * uWin.z; gl_FragColor = vec4(vec3(cloudLitA(p)), 1.0); }`,
+}));
+bakeQuad.frustumCulled = false; bakeScene.add(bakeQuad);
+let bakeFrame = 0;
+function bakeClouds(force) {
+  if (!force && (bakeFrame++ & 1)) return;
+  const size = 20000, texel = size / 256, w = worldU.uCloudWin.value;
+  const cx = Math.round((camera.position.x - 800) / texel) * texel, cz = Math.round((camera.position.z - 1500) / texel) * texel;
+  bakeQuad.material.uniforms.uWin.value.set(cx, cz, size, 0);
+  renderer.setRenderTarget(cloudRT); renderer.render(bakeScene, bakeCam);
+  w.set(cx, cz, size, 0);
+}
+
+// ───────────────────────── Procedural grass (GPU-instanced Bézier blades) ─────────────────────────
+// One blade = a tapered ribbon sampled along a quadratic Bézier. Per blade: a random seed; everything else
+// (clump, height, facing, lean, wind) is computed in the vertex shader from world position, so the field
+// tiles infinitely around the camera with stable blades.
+const grassU = {
+  uTime: { value: 0 }, uCenter: { value: new THREE.Vector2() }, uWind: { value: 0.8 }, uWindDir: { value: new THREE.Vector2(0.8, 0.6).normalize() },
+  uHeight: { value: 16 }, uSunView: { value: new THREE.Vector3() }, uSunCol: { value: new THREE.Color() },
+  ...worldU,
+};
+function bladeGeometry(segments) {
+  const pos = [], idx = [];
+  for (let i = 0; i < segments; i++) { const t = i / segments; pos.push(-1, t, 0, 1, t, 0); }
+  pos.push(0, 1, 0);
+  for (let i = 0; i < segments - 1; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+  const a = (segments - 1) * 2; idx.push(a, a + 1, a + 2);
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(pos.length).fill(0), 3));
+  g.setIndex(idx);
+  return g;
+}
+const GRASS_VERT_HEAD = WORLD_GLSL + /* glsl */`
+  uniform float uTime, uHeight, uTile, uFadeA, uFadeB, uInner, uWidth, uFar;
+  uniform vec2 uCenter;
+  attribute vec4 seed;
+  varying vec3 vGrassCol; varying float vT; varying float vLit;
+  vec3 gPos; vec3 gNrm;
+  void grass() {
+    // Infinite tiling: snap each seed to the copy of its tile nearest the camera.
+    vec2 w = seed.xy + uTile * floor((uCenter - seed.xy) / uTile + 0.5);
+    float dist = length(w - uCenter);
+    // Clumping (Voronoi): blades lean toward a clump centre and share its height, hue and direction.
+    vec2 cell = floor(w / 9.0), best = vec2(0.); float bd = 1e9; vec2 bid = vec2(0.);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+      vec2 c = cell + vec2(x, y), p = (c + h22(c)) * 9.0; float d = dot(p - w, p - w);
+      if (d < bd) { bd = d; best = p; bid = c; }
+    }
+    float cH = h12(bid + 3.1), cDir = h12(bid + 7.7) * 6.2832, cHue = h12(bid + 11.3);
+    w += (best - w) * 0.22;
+    float r1 = seed.z, r2 = seed.w, r3 = h12(seed.xy * 1.7);
+    float h = uHeight * mix(0.55, 1.35, cH) * mix(0.6, 1.25, r1);
+    // LOD ring fades (shrink blades out at the edge of the near ring, grow far blades in past it).
+    h *= 1.0 - smoothstep(uFadeA, uFadeB, dist);
+    h *= smoothstep(uInner * 0.8, uInner, dist);
+    // Shore: grass thins and shortens over a ragged 15 cm band instead of stopping on a line.
+    float shore = pondSDF(w) + (vnoise(w * 0.35) - 0.5) * 6.0;
+    h *= mix(1.0, smoothstep(-2.0, 14.0, shore), uPond);
+    // Photograph views: no blade within ~5 cm of the lens (it would be a flat unlit slab filling the frame).
+    if (uNearCull > 0.0) h *= smoothstep(3.0 * uNearCull, 8.0 * uNearCull, length(w - cameraPosition.xz));
+    float facing = mix(r2 * 6.2832, cDir, 0.55);
+    vec2 f = vec2(cos(facing), sin(facing));            // blade normal (horizontal)
+    vec3 side = vec3(-f.y, 0., f.x);
+    // Vertex wind: travelling gusts (scrolling noise) + per-blade flutter; roots stay fixed.
+    float gust = gustAt(w, uTime);
+    float flutter = sin(uTime * (2.0 + r3 * 2.0) + r1 * 6.2832) * 0.06;
+    vec2 lean = f * (0.18 + 0.35 * r3) + uWindDir * (uWind * (0.15 + 0.9 * gust) + flutter * uWind);
+    float a = clamp(length(lean), 0.0, 1.35); vec2 ld = lean / max(length(lean), 1e-4);
+    vec3 P1 = vec3(ld.x * h * sin(a) * 0.15, h * 0.55, ld.y * h * sin(a) * 0.15);
+    vec3 P2 = vec3(ld.x * h * sin(a), h * cos(a * 0.85), ld.y * h * sin(a));
+    float t = position.y, it = 1.0 - t;
+    vec3 B = 2.0 * it * t * P1 + t * t * P2;
+    vec3 dB = normalize(2.0 * it * P1 + 2.0 * t * (P2 - P1) + vec3(0., 1e-4, 0.));
+    // View-space thickening: widen blades seen edge-on so they don't vanish into lines.
+    vec2 toCam = normalize(cameraPosition.xz - w + 1e-4);
+    float edgeOn = 1.0 - abs(dot(toCam, f));
+    float width = uWidth * mix(0.7, 1.3, r2) * (1.0 + edgeOn * 0.5) * mix(1.0, 3.0, uFar);
+    float taper = (1.0 - pow(t, 1.6)) * 0.5;
+    gPos = vec3(w.x, terrainH(w), w.y) + B + side * position.x * width * taper;
+    vLit = cloudLit(w);
+    // Rounded normals: tilt outward across the blade so a flat ribbon shades like a curved leaf;
+    // blend toward the ground normal with distance so the far field reads as one surface.
+    vec3 n = normalize(cross(dB, side));
+    if (dot(n, vec3(toCam.x, 0., toCam.y)) < 0.) n = -n;
+    n = normalize(n + side * position.x * 0.45);
+    gNrm = normalize(mix(n, vec3(0., 1., 0.), smoothstep(40.0, 260.0, dist) * 0.75));
+    // Colour: dark, desaturated base (fake AO) → sunlit tip; clumps vary in hue; some tips are dry.
+    vec3 baseC = vec3(0.03, 0.065, 0.014), tipC = mix(vec3(0.09, 0.30, 0.03), vec3(0.24, 0.40, 0.05), cHue);
+    tipC = mix(tipC, vec3(0.45, 0.38, 0.16), step(0.86, r3) * smoothstep(0.55, 1.0, t));
+    // Autumn: clumps turn yellow → ochre → rust, a few deep red, some stay green underneath.
+    vec3 aut = cHue < 0.45 ? mix(vec3(0.62, 0.48, 0.07), vec3(0.56, 0.32, 0.05), cHue / 0.45)
+             : cHue < 0.8 ? mix(vec3(0.56, 0.32, 0.05), vec3(0.50, 0.14, 0.04), (cHue - 0.45) / 0.35)
+             : mix(vec3(0.40, 0.06, 0.05), vec3(0.18, 0.30, 0.05), step(0.92, cHue));
+    tipC = mix(tipC, aut, uAutumn * 0.5 * smoothstep(0.25, 0.9, t + r3 * 0.3));
+    baseC = mix(baseC, vec3(0.03, 0.035, 0.01), uAutumn);
+    baseC = mix(baseC, tipC * 0.62, uFar * 0.85);
+    vGrassCol = mix(baseC, tipC, pow(t, 0.8)) * mix(0.85, 1.12, r1);
+    vT = t;
+  }
+`;
+function grassMaterial() {
+  const m = new THREE.MeshPhysicalMaterial({ roughness: 0.55, metalness: 0, specularIntensity: 0.5, envMapIntensity: 0.55, side: THREE.DoubleSide });   // waxy cuticle, n≈1.45 → F0≈0.034
+  m.userData.uniforms = { uTile: { value: 1 }, uFadeA: { value: 1 }, uFadeB: { value: 2 }, uInner: { value: 0 }, uWidth: { value: 0.5 }, uFar: { value: 0 } };
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, grassU, m.userData.uniforms);
+    s.vertexShader = GRASS_VERT_HEAD + s.vertexShader
+      .replace('#include <beginnormal_vertex>', 'grass();\n  vec3 objectNormal = gNrm;')
+      .replace('#include <begin_vertex>', 'vec3 transformed = gPos;');
+    s.fragmentShader = 'uniform vec3 uSunView, uSunCol; uniform float uNearCull;\nvarying vec3 vGrassCol; varying float vT; varying float vLit;\n' + s.fragmentShader
+      .replace('#include <color_fragment>', '#include <color_fragment>\n  diffuseColor.rgb *= vGrassCol;')
+      .replace('#include <roughnessmap_fragment>', SPEC_AA)
+      // Translucency: light through thin blades when looking toward the sun (no dictionary term for it).
+      .replace('#include <opaque_fragment>', `
+        if (uNearCull > 0.0) { float dz = length(vViewPosition), lim = 5.0 * uNearCull;
+          if (dz < lim + 0.6 * fract(52.98 * fract(dot(gl_FragCoord.xy, vec2(0.0671, 0.00584))))) discard; }
+        float trans = pow(max(dot(normalize(-vViewPosition), uSunView), 0.0), 5.0);
+        outgoingLight += uSunCol * vGrassCol * (trans * 3.2 + 0.03) * smoothstep(0.15, 1.0, vT);
+        outgoingLight *= mix(0.5, 1.0, vLit);
+        #include <opaque_fragment>`);
+  };
+  return m;
+}
+function makeField(segments, maxCount, tile, opts) {
+  const g = bladeGeometry(segments);
+  const seeds = new Float32Array(maxCount * 4);
+  for (let i = 0; i < maxCount; i++) { seeds[i * 4] = Math.random() * tile; seeds[i * 4 + 1] = Math.random() * tile; seeds[i * 4 + 2] = Math.random(); seeds[i * 4 + 3] = Math.random(); }
+  g.setAttribute('seed', new THREE.InstancedBufferAttribute(seeds, 4));
+  g.instanceCount = 0;
+  const mat = grassMaterial();
+  Object.assign(mat.userData.uniforms.uTile, { value: tile });
+  for (const k in opts) mat.userData.uniforms[k].value = opts[k];
+  const mesh = new THREE.Mesh(g, mat);
+  mesh.frustumCulled = false; mesh.receiveShadow = true; mesh.castShadow = false; mesh.userData.max = maxCount; mesh.userData.tris = (segments * 2 - 1);
+  scene.add(mesh); return mesh;
+}
+// Near ring: 7-segment blades over a 1.4 m tile. Far ring: 3-segment, 2.2× wider blades out to ~12 m.
+const nearField = makeField(7, NEAR_MAX, 140, { uFadeA: 52, uFadeB: 68, uInner: 0, uWidth: 4 * MM, uFar: 0 });
+const farField  = makeField(3, FAR_MAX, 800, { uFadeA: 300, uFadeB: 560, uInner: 58, uWidth: 4 * MM, uFar: 1 });
+
+// ───────────────────────── The pond: three reflection paths ─────────────────────────
+// Water is the one surface here where reflections dominate (Fresnel: F0 = 0.02 head-on, → 1 at grazing).
+//   High   → planar reflection: the scene re-rendered through a mirrored camera (exact for a flat surface),
+//            distorted by ripple normals and blurred for gloss.
+//   Medium → stochastic screen-space reflections in the post pass, falling back to the reflection probe where
+//            the ray leaves the screen or misses (a hybrid, the way engines fall back from SSR to RT/probes).
+//   Low    → reflection probe only.
+// Ripples: the same gust field as the grass, so a gust that bends the blades also roughens the water.
+const RIPPLE_GLSL = `
+  vec3 rippleN(vec2 p, float t){
+    vec2 q = p * 0.22 - uWindDir * t * 0.55, q2 = p * 0.9 + uWindDir.yx * t * 0.8;
+    float e = 0.35, h = G(q), hx = G(q + vec2(e, 0.)), hz = G(q + vec2(0., e));
+    float k = 0.04 + 0.55 * uWind;
+    vec3 n = vec3((h - hx) * k * 3.0, 1.0, (h - hz) * k * 3.0);
+    n.xz += (vec2(G(q2), G(q2 + 17.0)) - 0.5) * 0.06 * uWind;
+    return normalize(n);
+  }`;
+const pondGeo = new THREE.CircleGeometry(40, 64); pondGeo.rotateX(-Math.PI / 2); pondGeo.translate(-14, 0.4, -34);
+const waterU = { ...worldU, uProbe: { value: probeRT.texture }, uSunCol: grassU.uSunCol, uMode: { value: 0 } };
+const waterMat = new THREE.ShaderMaterial({
+  uniforms: waterU,
+  vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+  fragmentShader: WORLD_GLSL + RIPPLE_GLSL + `uniform samplerCube uProbe; uniform vec3 uSunCol; uniform float uMode; varying vec3 vW;
+    void main(){
+      float sd = pondSDF(vW.xz); if (sd > 0.0) discard;
+      vec3 n = rippleN(vW.xz, uWorldTime), V = normalize(cameraPosition - vW), R = reflect(-V, n);
+      float F = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0);                    // Schlick, water
+      float depth = smoothstep(0.0, -14.0, sd);
+      vec3 body = mix(vec3(0.10, 0.11, 0.06), vec3(0.025, 0.04, 0.03), depth) * (0.5 + 0.5 * cloudLit(vW.xz));
+      // Sun glint: GGX-like lobe whose width grows with ripple slope variance (specular AA for water).
+      vec3 dn = fwidth(n); float rough = clamp(0.02 + length(dn) * 2.0, 0.02, 0.4);
+      float spec = pow(max(dot(R, uSunW), 0.0), 2.0 / (rough * rough)) * (1.0 / (rough * rough)) * 0.08; spec = min(spec, 4.0);
+      vec3 col = body + uSunCol * spec * cloudLit(vW.xz);
+      if (uMode < 0.5) col = mix(col, textureCube(uProbe, R).rgb, F);              // probe reflection
+      gl_FragColor = vec4(col, uMode < 0.5 ? 1.0 : 0.5);                           // 0.5 = "SSR here" marker
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+const pondProbe = new THREE.Mesh(pondGeo, waterMat); pondProbe.visible = false; scene.add(pondProbe);
+// Planar reflector (High). Uses the Reflector's mirrored-camera render; our shader adds ripple distortion,
+// a glossy multi-tap blur, Fresnel and the same body colour and glint as above.
+// Reflector derives the mirror plane from the mesh's local +Z, so rotate the mesh, not the geometry.
+const pondPlanarGeo = new THREE.CircleGeometry(40, 64); pondPlanarGeo.translate(-14, 34, 0);
+const pondPlanar = new Reflector(pondPlanarGeo, {
+  textureWidth: 512, textureHeight: 512, clipBias: 0.003,
+  shader: {
+    uniforms: { color: { value: new THREE.Color(1, 1, 1) }, tDiffuse: { value: null }, textureMatrix: { value: null }, ...worldU, uSunCol: grassU.uSunCol },
+    vertexShader: `uniform mat4 textureMatrix; varying vec4 vUv4; varying vec3 vW;
+      void main(){ vUv4 = textureMatrix * vec4(position, 1.0); vec4 w = modelMatrix * vec4(position, 1.); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
+    fragmentShader: WORLD_GLSL + RIPPLE_GLSL + `uniform sampler2D tDiffuse; uniform vec3 uSunCol; varying vec4 vUv4; varying vec3 vW;
+      void main(){
+        float sd = pondSDF(vW.xz); if (sd > 0.0) discard;
+        vec3 n = rippleN(vW.xz, uWorldTime), V = normalize(cameraPosition - vW), R = reflect(-V, n);
+        float F = 0.02 + 0.98 * pow(1.0 - max(dot(n, V), 0.0), 5.0);
+        vec2 uv = vUv4.xy / vUv4.w + n.xz * 0.06;                                    // ripple distortion
+        float gl = 0.002 + 0.01 * uWind;                                             // glossy blur radius
+        vec3 refl = vec3(0.0);
+        for (int i = 0; i < 6; i++) { float a = float(i) * 1.0472; refl += texture2D(tDiffuse, uv + vec2(cos(a), sin(a)) * gl).rgb; }
+        refl = (refl + texture2D(tDiffuse, uv).rgb * 2.0) / 8.0;
+        float depth = smoothstep(0.0, -14.0, sd);
+        vec3 body = mix(vec3(0.10, 0.11, 0.06), vec3(0.025, 0.04, 0.03), depth) * (0.5 + 0.5 * cloudLit(vW.xz));
+        vec3 dn = fwidth(n); float rough = clamp(0.02 + length(dn) * 2.0, 0.02, 0.4);
+        float spec = pow(max(dot(R, uSunW), 0.0), 2.0 / (rough * rough)) * (1.0 / (rough * rough)) * 0.08; spec = min(spec, 4.0);
+        gl_FragColor = vec4(mix(body, refl, F) + uSunCol * spec * cloudLit(vW.xz), 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  },
+});
+for (const k of Object.keys(worldU)) pondPlanar.material.uniforms[k] = worldU[k];   // share live uniforms (Reflector clones them)
+pondPlanar.material.uniforms.uSunCol = grassU.uSunCol;
+pondPlanar.rotation.x = -Math.PI / 2; pondPlanar.position.y = 0.4;
+pondPlanar.visible = false; scene.add(pondPlanar);
+function updatePond() {
+  const on = worldU.uPond.value > 0.5;
+  pondPlanar.visible = on && tier >= 3;
+  pondProbe.visible = on && tier < 3;
+  waterU.uMode.value = tier === 2 ? 1 : 0;
+}
+
+// ───────────────────────── Pollen: Gaussian splats drifting on the wind ─────────────────────────
+const pollenGeo = new THREE.BufferGeometry();
+{ const p = new Float32Array(POLLEN_MAX * 4); for (let i = 0; i < POLLEN_MAX; i++) { p[i*4] = Math.random() * 80; p[i*4+1] = Math.random() * 30 + 0.5; p[i*4+2] = Math.random() * 80; p[i*4+3] = Math.random(); }
+  pollenGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(POLLEN_MAX * 3), 3));
+  pollenGeo.setAttribute('seed', new THREE.BufferAttribute(p, 4)); pollenGeo.setDrawRange(0, 0); }
+const pollen = new THREE.Points(pollenGeo, new THREE.ShaderMaterial({
+  uniforms: { uTime: grassU.uTime, uCenter: grassU.uCenter, uWindDir: grassU.uWindDir, uWind: grassU.uWind, uSunCol: grassU.uSunCol, uScale: { value: 400 } },
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  vertexShader: `uniform float uTime, uWind, uScale; uniform vec2 uCenter, uWindDir; attribute vec4 seed; varying float vA;
+    void main(){
+      vec2 drift = uWindDir * uTime * (0.6 + uWind * 2.5) + vec2(sin(uTime * .3 + seed.w * 40.), cos(uTime * .27 + seed.w * 31.)) * 1.5;
+      vec2 p = seed.xz + drift; p = p + 80. * floor((uCenter - p) / 80. + .5);
+      vec3 wp = vec3(p.x, seed.y + sin(uTime * .5 + seed.w * 9.) * .6, p.y);
+      vec4 mv = modelViewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mv;
+      gl_PointSize = min(uScale * (0.06 + 0.08 * seed.w) / -mv.z, 18.0); vA = 0.35 + 0.65 * seed.w;
+    }`,
+  fragmentShader: `uniform vec3 uSunCol; varying float vA;
+    void main(){ vec2 c = gl_PointCoord * 2. - 1.; float g = exp(-dot(c, c) * 3.5); // gaussian falloff
+      gl_FragColor = vec4(uSunCol * vec3(1., .95, .8) * g * vA * .55, 1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+pollen.frustumCulled = false; scene.add(pollen);
+
+// Wildflowers: 5–8 mm yellow heads on stems, swaying with the same gust field as the grass.
+const FLOWER_MAX = 1600;
+const flowerGeo = new THREE.BufferGeometry();
+{ const p = new Float32Array(FLOWER_MAX * 4); for (let i = 0; i < FLOWER_MAX; i++) { p[i*4] = Math.random() * 140; p[i*4+1] = Math.random(); p[i*4+2] = Math.random() * 140; p[i*4+3] = Math.random(); }
+  flowerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(FLOWER_MAX * 3), 3));
+  flowerGeo.setAttribute('seed', new THREE.BufferAttribute(p, 4)); flowerGeo.setDrawRange(0, 0); }
+var flowerScale = 1;   // wildflowers are scenery: full in photographs, sparse where the flies are the subject
+const flowers = new THREE.Points(flowerGeo, new THREE.ShaderMaterial({
+  uniforms: { ...worldU, uTime: grassU.uTime, uCenter: grassU.uCenter, uHeight: grassU.uHeight, uSunCol: grassU.uSunCol, uScale: { value: 600 } },
+  vertexShader: WORLD_GLSL + `uniform float uTime, uHeight, uScale; uniform vec2 uCenter; attribute vec4 seed; varying float vS; varying float vLitF;
+    void main(){
+      vec2 w = seed.xz + 140. * floor((uCenter - seed.xz) / 140. + .5);
+      float dist = length(w - uCenter); float fade = 1. - smoothstep(45., 65., dist);
+      float gust = gustAt(w, uTime);
+      float hgt = uHeight * (0.35 + 0.4 * seed.y);
+      fade *= mix(1.0, step(3.0, pondSDF(w)), uPond);
+      vec2 sway = uWindDir * hgt * uWind * (0.1 + 0.5 * gust) + vec2(sin(uTime * 2.3 + seed.w * 30.), cos(uTime * 1.9 + seed.w * 20.)) * 0.08;
+      vec3 wp = vec3(w.x + sway.x, terrainH(w) + hgt * fade, w.y + sway.y);
+      vec4 mv = modelViewMatrix * vec4(wp, 1.); gl_Position = projectionMatrix * mv;
+      gl_PointSize = min(fade * uScale * (0.5 + 0.3 * seed.w) / -mv.z, 24.0) * smoothstep(4.0, 10.0, -mv.z); vS = seed.w; vLitF = cloudLit(w);
+    }`,
+  fragmentShader: `uniform vec3 uSunCol; varying float vS; varying float vLitF;
+    void main(){ vec2 c = gl_PointCoord * 2. - 1.; float r = dot(c, c); if (r > 1.) discard;
+      vec3 petal = mix(vec3(0.95, 0.78, 0.08), vec3(1.0, 0.88, 0.25), vS);
+      vec3 col = mix(vec3(0.55, 0.35, 0.02), petal, smoothstep(0.05, 0.25, r)) * (0.55 + 0.6 * uSunCol.r) * mix(0.5, 1.0, vLitF);
+      gl_FragColor = vec4(col, 1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+}));
+flowers.frustumCulled = false; scene.add(flowers);
+
+// Perch stalks: a thin stem with a seed head (timothy-grass-like). Shape is a quadratic Bézier whose tip (P2)
+// is computed on the CPU each frame, so flies standing on it move exactly with it.
+const stalkGeo = bladeGeometry(14);
+const stalkBase = new Float32Array(PERCH_SLOTS * 3), stalkP2 = new Float32Array(PERCH_SLOTS * 4);
+stalkGeo.setAttribute('sbase', new THREE.InstancedBufferAttribute(stalkBase, 3));
+stalkGeo.setAttribute('stalk', new THREE.InstancedBufferAttribute(stalkP2, 4).setUsage(THREE.DynamicDrawUsage));
+stalkGeo.instanceCount = PERCH_SLOTS;
+const stalkMat = new THREE.MeshStandardMaterial({ roughness: 0.75, side: THREE.DoubleSide });
+stalkMat.onBeforeCompile = (sh) => {
+  Object.assign(sh.uniforms, worldU);
+  sh.vertexShader = WORLD_GLSL + `attribute vec3 sbase; attribute vec4 stalk; varying float vT2; vec3 sPos, sNrm;
+    void stalkFn(){
+      float t = position.y, h = stalk.w; vec3 P2 = stalk.xyz, P1 = vec3(P2.x * 0.15, h * 0.55, P2.z * 0.15);
+      vec3 B = 2.0 * (1.0 - t) * t * P1 + t * t * P2, dB = normalize(2.0 * (1.0 - t) * P1 + 2.0 * t * (P2 - P1) + vec3(0., 1e-4, 0.));
+      vec3 base = vec3(sbase.x, terrainH(sbase.xz), sbase.z), wp = base + B;
+      vec3 sideV = normalize(cross(dB, normalize(cameraPosition - wp)));      // camera-facing ribbon reads as a round stem
+      float head = smoothstep(0.80, 0.84, t);
+      float width = mix(0.10, 0.26 * sin(3.14159 * clamp((t - 0.80) / 0.2, 0.0, 1.0)) + 0.08, head);
+      sPos = wp + sideV * position.x * width * 0.5;
+      vec3 nn = normalize(cross(sideV, dB)); if (dot(nn, cameraPosition - wp) < 0.0) nn = -nn;
+      sNrm = normalize(nn + sideV * position.x * 0.6); vT2 = t;
+    }\n` + sh.vertexShader
+    .replace('#include <beginnormal_vertex>', 'stalkFn();\n  vec3 objectNormal = sNrm;')
+    .replace('#include <begin_vertex>', 'vec3 transformed = sPos;');
+  sh.fragmentShader = 'varying float vT2;\n' + sh.fragmentShader
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      diffuseColor.rgb = mix(mix(vec3(0.03, 0.08, 0.015), vec3(0.16, 0.34, 0.05), smoothstep(0.0, 0.7, vT2)), vec3(0.22, 0.27, 0.09), smoothstep(0.8, 0.86, vT2));`);
+};
+const stalks = new THREE.Mesh(stalkGeo, stalkMat);
+stalks.frustumCulled = false; stalks.receiveShadow = true; scene.add(stalks);
+function uploadStalks() {
+  for (let i = 0; i < slots.length; i++) { const sl = slots[i];
+    stalkBase[i * 3] = sl.x; stalkBase[i * 3 + 1] = 0; stalkBase[i * 3 + 2] = sl.z;
+    stalkP2[i * 4] = sl.P2.x; stalkP2[i * 4 + 1] = sl.P2.y; stalkP2[i * 4 + 2] = sl.P2.z; stalkP2[i * 4 + 3] = sl.h; }
+  stalkGeo.attributes.sbase.needsUpdate = true; stalkGeo.attributes.stalk.needsUpdate = true;
+}
+
+// ───────────────────────── Flies: GPU-skinned instancing (from the previous step) ─────────────────────────
+let BONES = 51, boneTex, boneData;
+const shaderUniforms = { boneTex: { value: null } };
+const SKIN_HEAD = `
+  uniform highp sampler2D boneTex; attribute float bone; attribute float flyIdx;
+  mat4 flyBone() { int b = int(bone + 0.5) * 4, f = int(flyIdx + 0.5);
+    return mat4(texelFetch(boneTex, ivec2(b, f), 0), texelFetch(boneTex, ivec2(b + 1, f), 0), texelFetch(boneTex, ivec2(b + 2, f), 0), texelFetch(boneTex, ivec2(b + 3, f), 0)); }
+`;
+function skin(shader) {
+  shader.uniforms.boneTex = shaderUniforms.boneTex;
+  shader.vertexShader = SKIN_HEAD + shader.vertexShader
+    .replace('#include <beginnormal_vertex>', '#include <beginnormal_vertex>\n  objectNormal = mat3(flyBone()) * objectNormal;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\n  transformed = (flyBone() * vec4(transformed, 1.0)).xyz;');
+}
+const flyMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0, side: THREE.DoubleSide });
+flyMat.onBeforeCompile = (sh) => {
+  skin(sh);
+  // Specular highlights by part: compound eyes are glossy corneal lenses (tight, bright highlight), wing membrane
+  // is smooth chitin, the body cuticle is satin. Parts are told apart by their baked vertex colour.
+  sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', SPEC_AA + `
+    if (vColor.r > 0.5 && vColor.g < 0.3) roughnessFactor = max(roughnessFactor * 0.25, 0.12);       // eyes
+    else if (abs(vColor.r - vColor.b) < 0.08 && vColor.b > 0.5) roughnessFactor *= 0.45;              // wing membrane`);
+};
+flyMat.envMapIntensity = 0.9;
+const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+depthMat.onBeforeCompile = skin;
+
+async function fetchWithProgress(url, onp) {
+  const res = await fetch(url); if (!res.ok) throw new Error(res.status + ' ' + res.statusText);
+  const total = +res.headers.get('content-length') || 0, reader = res.body.getReader(), chunks = []; let got = 0;
+  for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); got += value.length; onp(total ? got / total : Math.min(.95, got / 3e6)); }
+  const out = new Uint8Array(got); let o = 0; for (const c of chunks) { out.set(c, o); o += c.length; } return out.buffer;
+}
+const lodMeshes = [];
+let rig = null, L = 0.3;
+function buildFromBin(buf) {
+  const dv = new DataView(buf), hlen = dv.getUint32(4, true);
+  const H = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hlen)));
+  const base = 8 + hlen;
+  BONES = H.bones.length; L = H.max[0] - H.min[0];
+  rig = H.bones.map(b => ({ ...b, joint: new THREE.Vector3(...b.joint), flex: new THREE.Vector3(...b.flex) }));
+  boneData = new Float32Array(BONES * 4 * ATLAS_ROWS * 4);
+  boneTex = new THREE.DataTexture(boneData, BONES * 4, ATLAS_ROWS, THREE.RGBAFormat, THREE.FloatType);
+  boneTex.needsUpdate = true; shaderUniforms.boneTex.value = boneTex;
+  H.lods.forEach((l) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(buf, base + l.pos, l.vertices * 3), 3));
+    g.setAttribute('normal', new THREE.InterleavedBufferAttribute(new THREE.InterleavedBuffer(new Int8Array(buf, base + l.nrm, l.vertices * 4), 4), 3, 0, true));
+    const cb = new THREE.InterleavedBuffer(new Uint8Array(buf, base + l.col, l.vertices * 4), 4);
+    g.setAttribute('color', new THREE.InterleavedBufferAttribute(cb, 3, 0, true));
+    g.setAttribute('bone', new THREE.InterleavedBufferAttribute(cb, 1, 3, false));
+    g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, base + l.idx, l.indices), 1));
+    g.setAttribute('flyIdx', new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES), 1).setUsage(THREE.DynamicDrawUsage));
+    const m = new THREE.InstancedMesh(g, flyMat, MAX_FLIES);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    m.customDepthMaterial = depthMat; m.castShadow = true; m.receiveShadow = true;
+    m.frustumCulled = false; m.count = 0; m.userData.tris = l.indices / 3;
+    scene.add(m); lodMeshes.push(m);
+  });
+  // LOD3 "speck": most of a 1000-fly cloud is under ~12 px. Build a ~200-triangle unskinned fly from the LOD2 body
+  // itself: bin the body vertices along the length axis, and per bin take the centre, the elliptical cross-section
+  // and the mean colour, then loft a tube through them. Same silhouette and palette (red eyes, banded abdomen) at
+  // 1/40th of the triangles; no shadow (a sub-12 px fly's shadow is sub-pixel).
+  {
+    const l = H.lods[2], P = new Float32Array(buf, base + l.pos, l.vertices * 3), C = new Uint8Array(buf, base + l.col, l.vertices * 4);
+    const NB = 14, SIDES = 8, x0 = H.min[0], x1 = H.max[0], acc = Array.from({ length: NB }, () => ({ n: 0, y: 0, z: 0, yy: 0, zz: 0, r: 0, g: 0, b: 0 }));
+    for (let i = 0; i < l.vertices; i++) { if (rig[C[i * 4 + 3]]?.kind !== 'body') continue;
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], k = Math.min(NB - 1, Math.max(0, Math.floor((x - x0) / (x1 - x0) * NB))), a = acc[k];
+      a.n++; a.y += y; a.z += z; a.yy += y * y; a.zz += z * z; a.r += C[i * 4]; a.g += C[i * 4 + 1]; a.b += C[i * 4 + 2]; }
+    const rings = acc.map((a, k) => { const n = Math.max(1, a.n), my = a.y / n, mz = a.z / n;
+      return { x: x0 + (k + 0.5) / NB * (x1 - x0), y: my, z: mz, ry: a.n ? Math.sqrt(Math.max(1e-8, a.yy / n - my * my)) * 1.7 : 0, rz: a.n ? Math.sqrt(Math.max(1e-8, a.zz / n - mz * mz)) * 1.7 : 0,
+        c: a.n ? [a.r / n / 255, a.g / n / 255, a.b / n / 255] : null }; }).filter(r => r.c);
+    const pos = [], col = [], idx = [];
+    rings.forEach((r) => { for (let j = 0; j < SIDES; j++) { const t = j / SIDES * 6.2832; pos.push(r.x, r.y + Math.cos(t) * r.ry, r.z + Math.sin(t) * r.rz); col.push(...r.c); } });
+    for (let k = 0; k + 1 < rings.length; k++) for (let j = 0; j < SIDES; j++) { const a = k * SIDES + j, b = k * SIDES + (j + 1) % SIDES, c = a + SIDES, d = b + SIDES; idx.push(a, c, b, b, c, d); }
+    [[0, x0], [rings.length - 1, x1]].forEach(([k, xe], e) => { const r = rings[k], cI = pos.length / 3; pos.push(xe, r.y, r.z); col.push(...r.c);
+      for (let j = 0; j < SIDES; j++) e ? idx.push(cI, k * SIDES + j, k * SIDES + (j + 1) % SIDES) : idx.push(cI, k * SIDES + (j + 1) % SIDES, k * SIDES + j); });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.computeVertexNormals();
+    const m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, envMapIntensity: 0.6 }), MAX_FLIES);
+    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; m.userData.tris = idx.length / 3; m.userData.speck = true;
+    scene.add(m); lodMeshes.push(m); speckMat = m.material; probeUsers.push(speckMat);
+  }
+}
+let speckMat = null;
+
+const LEG_AMP = [[0.45, 0.30], [0, 0.45], [0, 0.55], [0, 0.25], [0, 0.12], [0, 0.08], [0, 0.06], [0, 0.05]];
+const Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
+const qA = new THREE.Quaternion(), qB = new THREE.Quaternion(), mLocal = new THREE.Matrix4(), vT = new THREE.Vector3();
+const boneMats = Array.from({ length: 64 }, () => new THREE.Matrix4());
+let flapping = true, wiggling = true;
+function newRigState() { return { phase: Math.random() * 6.283, hz: 5.5 + Math.random() * 1.5, fold: 0, foldTgt: 0, blur: false, joints: rig.map(() => ({ cur: [0, 0], tgt: [0, 0], timer: Math.random() })) }; }
+function advanceRig(st, dt) { if (flapping) st.phase += dt * 6.2832 * st.hz; st.fold += (st.foldTgt - st.fold) * (1 - Math.exp(-dt * 5)); }
+// Baked atlas poses: static rig states written once per frame (dt = 0, so no wiggle or phase advance).
+const bakedRig = () => { const st = newRigState(); st.joints.forEach(j => { j.timer = 1e9; }); return st; };
+let bakeBlur = null, bakePerch = null, bakePhase = null;
+function writeAtlas() {
+  if (!bakeBlur) { bakeBlur = bakedRig(); bakePerch = bakedRig(); bakePerch.fold = bakePerch.foldTgt = 1; bakePhase = bakedRig(); }
+  bakeBlur.blur = true; writeBones(ROW_BLUR, bakeBlur, 0);
+  writeBones(ROW_PERCH, bakePerch, 0);
+  for (let k = 0; k < PHASE_ROWS; k++) { bakePhase.phase = (k / PHASE_ROWS) * 6.2832; writeBones(ROW_PHASE0 + k, bakePhase, 0); }
+}
+function bakedRow(st) { return st.fold > 0.5 ? ROW_PERCH : st.blur ? ROW_BLUR : ROW_PHASE0 + (Math.floor((((st.phase / 6.2832) % 1) + 1) % 1 * PHASE_ROWS) % PHASE_ROWS); }
+function writeBones(fi, st, dt) {
+  // Perched: wings fold back flat over the abdomen; flight stroke amplitude fades out as they fold.
+  const fl = 1 - st.fold;
+  const stroke = THREE.MathUtils.degToRad((20 + 55 * Math.sin(st.phase)) * fl - 8 * st.fold), sweep = THREE.MathUtils.degToRad(22 * Math.cos(st.phase) * fl + 80 * st.fold);
+  const ease = 1 - Math.exp(-dt * 7);
+  for (let i = 0; i < BONES; i++) {
+    const b = rig[i], M = boneMats[i];
+    if (b.kind === 'wing' && st.blur) { M.makeScale(0, 0, 0); boneData.set(M.elements, (fi * BONES * 4 + i * 4) * 4); continue; }  // drawn as a blur fan instead
+    if (b.kind === 'body') M.identity();
+    else {
+      if (b.kind === 'wing') qA.setFromAxisAngle(Z, b.side * sweep).multiply(qB.setFromAxisAngle(X, b.side * stroke));
+      else {
+        const j = st.joints[i], amp = LEG_AMP[b.seg], calm = 1 - 0.7 * st.fold;
+        if (wiggling && (j.timer -= dt) <= 0) { j.timer = 0.25 + Math.random() * 0.85; j.tgt[0] = (Math.random() * 2 - 1) * amp[0] * calm; j.tgt[1] = (Math.random() * 2 - 1) * amp[1] * calm; }
+        if (!wiggling) j.tgt[0] = j.tgt[1] = 0;
+        j.cur[0] += (j.tgt[0] - j.cur[0]) * ease; j.cur[1] += (j.tgt[1] - j.cur[1]) * ease;
+        qA.setFromAxisAngle(Z, j.cur[0]).multiply(qB.setFromAxisAngle(b.flex, j.cur[1]));
+      }
+      mLocal.makeRotationFromQuaternion(qA); vT.copy(b.joint).applyMatrix4(mLocal);
+      mLocal.setPosition(b.joint.x - vT.x, b.joint.y - vT.y, b.joint.z - vT.z);
+      M.multiplyMatrices(boneMats[b.parent], mLocal);
+    }
+    boneData.set(M.elements, (fi * BONES * 4 + i * 4) * 4);
+  }
+}
+
+// ───────────────────────── Wing blur ─────────────────────────
+// Real Drosophila beat their wings ~200 times a second — far above any frame rate — so the eye (and a camera)
+// sees a translucent fan, densest at the stroke ends where the wing slows to reverse. The fan is the envelope of
+// the same stroke used by the articulated wings; opacity ∝ dwell time (1 / tip speed); a thin-film sheen
+// shifts colour with viewing angle. Articulated wings return in slow motion and when perched.
+let wingBlur = true, fanMesh = null;
+const fanMat = new THREE.ShaderMaterial({
+  uniforms: { uTime: { value: 0 } }, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+  vertexShader: `attribute float aA; varying float vA; varying vec3 vView;
+    void main(){ vec4 mv = viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0); vView = mv.xyz; vA = aA; gl_Position = projectionMatrix * mv; }`,
+  fragmentShader: `uniform float uTime; varying float vA; varying vec3 vView;
+    void main(){
+      vec3 cr = cross(dFdx(vView), dFdy(vView)); float cl = length(cr);
+      float ndv = cl > 1e-12 ? abs(dot(cr / cl, normalize(-vView))) : 1.0;     // sliver triangles: no NaN
+      vec3 film = 0.5 + 0.5 * cos(6.2831 * (vec3(0.0, 0.33, 0.67) + 1.4 * (1.0 - ndv) + 0.15));
+      vec3 col = mix(vec3(0.55, 0.57, 0.6), film, 0.3);
+      float flick = 0.85 + 0.15 * fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)) + uTime * 61.0) * 43758.5453);
+      gl_FragColor = vec4(col, vA * 0.22 * flick);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+    }`,
+});
+function buildWingFans() {
+  const pos = [], al = [], idx = [], N = 56, R = [0.025, 0.12, 0.22, 0.28], q = new THREE.Quaternion(), q2 = new THREE.Quaternion(), d = new THREE.Vector3();
+  for (const wb of rig.filter(b => b.kind === 'wing')) {
+    const base = pos.length / 3, dir0 = new THREE.Vector3(-0.15, wb.side, 0.03).normalize();
+    for (let i = 0; i <= N; i++) {
+      const ph = i / N * Math.PI * 2, stroke = THREE.MathUtils.degToRad(20 + 55 * Math.sin(ph)), sweep = THREE.MathUtils.degToRad(22 * Math.cos(ph));
+      q.setFromAxisAngle(Z, wb.side * sweep).multiply(q2.setFromAxisAngle(X, wb.side * stroke));
+      d.copy(dir0).applyQuaternion(q);
+      const speed = Math.hypot(55 * Math.cos(ph), 22 * Math.sin(ph)), dwell = 22 / speed;
+      const edge = Math.pow(dwell, 4.0);                      // stroke reversals (dwell→1) read much denser
+      R.forEach((r, k) => { pos.push(wb.joint.x + d.x * r, wb.joint.y + d.y * r, wb.joint.z + d.z * r); al.push((0.25 + 1.4 * edge) * [0.05, 0.3, 0.45, 0.0][k]); });
+      if (i < N) for (let k = 0; k < 3; k++) { const a = base + i * 4 + k, b2 = a + 4; idx.push(a, b2, a + 1, a + 1, b2, b2 + 1); }
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('aA', new THREE.Float32BufferAttribute(al, 1)); g.setIndex(idx);
+  fanMesh = new THREE.InstancedMesh(g, fanMat, MAX_FLIES); fanMesh.frustumCulled = false; fanMesh.count = 0; fanMesh.renderOrder = 2; scene.add(fanMesh);
+}
+
+// ───────────────────────── Boids (port of boids_algo_sim) ─────────────────────────
+class SpatialHashGrid {
+  constructor(cellSize) { this.cellSize = cellSize; this.cells = new Map(); this._results = []; }
+  _key(x, y, z) { return (x * 73856093) ^ (y * 19349663) ^ (z * 83492791); }
+  clear() { this.cells.clear(); }
+  add(o) { const s = this.cellSize, h = this._key(Math.floor(o.pos.x / s), Math.floor(o.pos.y / s), Math.floor(o.pos.z / s)); let c = this.cells.get(h); if (!c) this.cells.set(h, c = []); c.push(o); }
+  getNearby(v, r) {
+    const s = this.cellSize, n = Math.ceil(r / s), cx = Math.floor(v.x / s), cy = Math.floor(v.y / s), cz = Math.floor(v.z / s);
+    this._results.length = 0;
+    for (let x = cx - n; x <= cx + n; x++) for (let y = cy - n; y <= cy + n; y++) for (let z = cz - n; z <= cz + n; z++) { const c = this.cells.get(this._key(x, y, z)); if (c) for (const o of c) this._results.push(o); }
+    return this._results;
+  }
+}
+// Units: fly body lengths (L) and seconds. Flies cruise in the upper half of the grass.
+const params = {
+  count: 16,
+  forces: { separation: 2.0, alignment: 1.4, cohesion: 1.1 },
+  perception: { separation: 3, flock: 10 },
+  speed: { min: 2, max: 8 },
+  performance: { simSpeed: 1.0, fpsLimit: 60 },
+  bounds: 45,
+  features: { run: true, followMouse: !isMobile, layering: true, wrapSpace: false },
+};
+// A thousand flies where the device can take it; fewer on phones. The flight area grows with the cube root of the
+// count so density (and so neighbour cost and the look of the cloud) stays about the same.
+params.count = [150, 300, 600, 1000][startTier];
+params.bounds = Math.min(150, 5 * Math.round(45 * Math.cbrt(params.count / 16) / 5));
+const boids = [], grid = new SpatialHashGrid(1);
+const _s = new THREE.Vector3(), _a = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3(), _acc = new THREE.Vector3();
+let mouse3D = null, mouseUntil = 0;
+const cruiseBand = () => [env.grassH * MM * 1.25 / L, env.grassH * MM * 1.75 / L]; // clear the tallest blades (≈1.7× nominal)
+function steer(v, b) { return v.normalize().multiplyScalar(b.maxSpeed).sub(b.vel).clampLength(0, b.maxForce); }
+function spawnBoid(near) {
+  // Spread over the flight area (a thousand flies spawned in a 2 cm ring would start as one overlapping blob).
+  const a = Math.random() * Math.PI * 2, r = (2 + Math.sqrt(Math.random()) * Math.max(6, params.bounds * 0.55)) * L, [c0, c1] = cruiseBand();
+  const b = { pos: new THREE.Vector3(Math.cos(a) * r, (c0 + Math.random() * (c1 - c0)) * L, Math.sin(a) * r),
+    vel: new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(4 * L), acc: new THREE.Vector3(), wander: new THREE.Vector3(),
+    speedJitter: 0.9 + Math.random() * 0.2, maxSpeed: 0, minSpeed: 0, maxForce: 0, cruiseR: Math.random(), roll: 0, yaw: undefined,
+    quat: new THREE.Quaternion(), accS: new THREE.Vector3(), rig: newRigState(), state: 0, slot: -1, releaseAt: 0, restTimer: 4 + Math.random() * 16, restLeft: 0, perchYaw: 0 };
+  if (near) { b.pos.x += near.x; b.pos.z += near.z; }
+  b.quat.setFromEuler(new THREE.Euler(0, Math.atan2(-b.vel.z, b.vel.x), 0, 'YZX'));
+  boids.push(b);
+}
+// A fly is ~3 mm: from a few metres it is 2–3 px and reads as a speck. Flying flies are drawn no smaller than ~10 px
+// (up to 2.5× scale), like a film's subject-scale cheat; perched flies stay true size so they sit on their stalks.
+const _fs = new THREE.Vector3();
+function flyScale(b) { if (b.state === 2 || viewMode === 'photo') return _fs.set(1, 1, 1);
+  const fpx = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)), px = (L * fpx) / Math.max(1e-4, camera.position.distanceTo(b.pos)); const k = Math.min(2.5, Math.max(1, 10 / Math.max(px, 1e-3))); return _fs.set(k, k, k); }
+function flockCentre(out = new THREE.Vector3()) { out.set(0, 0, 0); if (!boids.length) return out; for (const b of boids) out.add(b.pos); return out.divideScalar(boids.length); }
+function flockVelocity(out) { out.set(0, 0, 0); for (const b of boids) out.add(b.vel); return boids.length ? out.divideScalar(boids.length) : out; }
+function setCount(n) { n = Math.max(1, Math.min(MAX_FLIES, n | 0)); const c = flockCentre(); while (boids.length < n) spawnBoid(boids.length ? c : null);
+  for (let i = n; i < boids.length; i++) if (boids[i].slot >= 0) slots[boids[i].slot].taken = -1; boids.length = n; }
+
+function stepBoids(dt) {
+  const sepR = params.perception.separation * L, flockR = params.perception.flock * L, bounds = params.bounds * L;
+  const yMin = 3 * L, yMax = env.grassH * MM * 2.2, [c0, c1] = cruiseBand();
+  grid.cellSize = flockR; grid.clear();
+  for (const b of boids) { b.maxSpeed = params.speed.max * L * b.speedJitter; b.minSpeed = Math.min(params.speed.min, params.speed.max * .6) * L; b.maxForce = 1.0 * b.maxSpeed; if (!b.state) grid.add(b); }
+  const mouseOn = params.features.followMouse && mouse3D && performance.now() < mouseUntil;
+  for (const b of boids) {
+    if (b.state) continue;
+    _s.set(0, 0, 0); _a.set(0, 0, 0); _c.set(0, 0, 0); let sC = 0, fC = 0;
+    const near = grid.getNearby(b.pos, flockR);
+    // Topological cap: each fly reacts to at most 16 flockmates (starlings track ~7: Ballerini et al. 2008), so a
+    // dense 1000-fly cloud costs O(N·16), not O(N·k) with k growing with density.
+    for (let i = 0, seen = 0; i < near.length && seen < 16; i++) { const o = near[i]; if (o === b) continue; const d = b.pos.distanceTo(o.pos); if (d < flockR) seen++;
+      if (d < sepR && d > 0) { const k = 1 - d / sepR; _s.add(_t.subVectors(b.pos, o.pos).multiplyScalar(k * k / d)); sC++; }   // overlap-weighted, no bang-bang
+      if (d < flockR) { _a.add(o.vel); _c.add(o.pos); fC++; } }
+    _acc.set(0, 0, 0);
+    if (sC) _acc.addScaledVector(_s.clampLength(0, 1), b.maxForce * params.forces.separation);
+    if (fC) { _acc.add(steer(_a, b).multiplyScalar(params.forces.alignment)); _acc.add(steer(_c.divideScalar(fC).sub(b.pos), b).multiplyScalar(params.forces.cohesion)); }
+    if (mouseOn && b.pos.distanceTo(mouse3D) < bounds * 2.5)
+      _acc.add(_t.subVectors(mouse3D, b.pos).normalize().multiplyScalar(b.maxSpeed * 2.5).sub(b.vel).clampLength(0, b.maxForce * 3).multiplyScalar(1.5));
+    b.wander.add(_t.set(Math.random() - .5, (Math.random() - .5) * .5, Math.random() - .5).multiplyScalar(dt * 6)).clampLength(0, 1);
+    _acc.addScaledVector(b.wander, b.maxForce * 0.9);
+    if (params.features.layering) _acc.y += ((c0 + b.cruiseR * (c1 - c0)) * L - b.pos.y) * 0.5;
+    if (!params.features.wrapSpace) {
+      // Soft walls: the push ramps up over a 6 L margin instead of switching on at the boundary.
+      const m = 6 * L, cl = THREE.MathUtils.clamp, ramp = (p, lo, hi) => cl((lo - p) / m, 0, 1) - cl((p - hi) / m, 0, 1);
+      _acc.x += ramp(b.pos.x, -bounds + m, bounds - m) * b.maxForce * 3;
+      _acc.z += ramp(b.pos.z, -bounds + m, bounds - m) * b.maxForce * 3;
+      _acc.y += ramp(b.pos.y, yMin + m, yMax - m) * b.maxForce * 3;
+    } else if (b.pos.y < yMin) _acc.y += b.maxForce * 2;
+    // Clamp, then jerk-limit (τ ≈ 0.18 s): forces change smoothly, so heading and bank do too.
+    _acc.clampLength(0, b.maxForce * 1.6);
+    b.accS.lerp(_acc, 1 - Math.exp(-dt / 0.18)); b.acc.copy(b.accS);
+  }
+  for (const b of boids) {
+    if (b.state) continue;
+    _t.copy(b.vel); b.vel.addScaledVector(b.acc, dt);
+    const ang = _t.angleTo(b.vel), maxA = 3.0 * dt;                       // turn-rate limit ≈ 3 rad/s
+    if (ang > maxA) { const sp = b.vel.length(); b.vel.normalize().lerp(_t.normalize(), 1 - maxA / ang).normalize().multiplyScalar(sp); }
+    b.vel.clampLength(b.minSpeed, b.maxSpeed); b.pos.addScaledVector(b.vel, dt);
+    if (params.features.wrapSpace) { const m = bounds;
+      if (b.pos.x < -m) b.pos.x = m; else if (b.pos.x > m) b.pos.x = -m;
+      if (b.pos.z < -m) b.pos.z = m; else if (b.pos.z > m) b.pos.z = -m;
+      if (b.pos.y > yMax) b.pos.y = yMin; }
+  }
+}
+const _e = new THREE.Euler(0, 0, 0, 'YZX'), _q = new THREE.Quaternion();
+const Q_UP = new THREE.Quaternion().setFromAxisAngle(X, -Math.PI / 2), ONE = new THREE.Vector3(1, 1, 1), _m = new THREE.Matrix4();
+function orient(b, dt) {
+  const v = b.vel, sp = v.length() || 1, yaw = Math.atan2(-v.z, v.x), pitch = Math.asin(THREE.MathUtils.clamp(v.y / sp, -1, 1)) * 0.7;
+  b.yaw = yaw;
+  // Bank from lateral acceleration (acc · left), i.e. the turn rate the forces ask for — not a noisy heading derivative.
+  const aLeft = (b.accS.x * v.z - b.accS.z * v.x) / sp;
+  b.roll += (THREE.MathUtils.clamp(-aLeft / sp * 0.35, -0.6, 0.6) - b.roll) * (1 - Math.exp(-dt * 4));
+  b.quat.slerp(_q.setFromEuler(_e.set(b.roll, yaw, pitch)), 1 - Math.exp(-dt * 8));
+}
+
+// ───────────────────────── Perching (port of boids_algo_sim / hollowmere perching) ─────────────────────────
+// The repo's perch-slot mathematics are adapted from Danny Gelman's Wings (MIT, 2022), as credited in hollowmere/WINGS-INTEGRATION.md.
+// Same state machine as the repo: 0 flying → 1 landing → 2 perched; slots are assigned to one fly only;
+// approach speed = min(vmax, distance × 1.8), frame-rate independent; snap when close; staggered take-off
+// (0.1 + (i % 17) × 0.16 s). Slots here are seed-head stalks standing just above the grass. Their sway is
+// computed on the CPU and sent to the GPU per instance, so a perched fly rides exactly the tip you see.
+const perch = { requested: false, auto: true, clock: 0 };
+const slots = [];
+const fract = (x) => x - Math.floor(x);
+function h12(x, y) { x = fract(x * 123.34); y = fract(y * 456.21); const d = x * (x + 45.32) + y * (y + 45.32); x += d; y += d; return fract(x * y); }
+function vnoise(x, y) { const ix = Math.floor(x), iy = Math.floor(y); let fx = x - ix, fy = y - iy; fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+  const a = h12(ix, iy), b = h12(ix + 1, iy), c = h12(ix, iy + 1), d = h12(ix + 1, iy + 1); return (a + (b - a) * fx) * (1 - fy) + (c + (d - c) * fx) * fy; }
+function pondSDF(x, z) { const dx = x + 14, dz = z + 34, a = Math.atan2(dz, dx); return Math.hypot(dx, dz) - (26 + 5 * Math.sin(a * 3 + 1) + 3 * Math.sin(a * 5 - 2)); }
+function buildSlots() {
+  slots.length = 0; let sd = 1234; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const B = params.bounds * L * 0.7, patches = [];
+  for (let k = 0; k < 7; k++) patches.push([(rnd() * 2 - 1) * B, (rnd() * 2 - 1) * B]);
+  for (let i = 0, tries = 0; i < PERCH_SLOTS; i++) {
+    // Stalks don't grow in the pond. Retry, but move on to another patch after a few misses: a patch can sit wholly
+    // inside the pond (a bigger flight area spreads patches further), and retrying it forever hung the page.
+    const [px, pz] = patches[(i + (tries >> 3)) % patches.length], a = rnd() * 6.2832, r = Math.sqrt(rnd()) * 16 * L;
+    if (pondSDF(px + Math.cos(a) * r, pz + Math.sin(a) * r) < 4 && tries < 400) { i--; tries++; continue; }
+    tries = 0;
+    slots.push({ x: px + Math.cos(a) * r, z: pz + Math.sin(a) * r, hr: 1.02 + rnd() * 0.3, lean: rnd() * 6.2832, yawJ: (rnd() - .5) * 1.2,
+      taken: -1, bob: 0, bobV: 0, tip: new THREE.Vector3(), tan: new THREE.Vector3(0, 1, 0), P2: new THREE.Vector3(), h: 1 });
+  }
+}
+function updateSlots(t, dt) {
+  const wd = grassU.uWindDir.value, wind = env.wind;
+  for (const sl of slots) {
+    const h = env.grassH * MM * sl.hr;
+    const gust = gustAt(sl.x, sl.z, t, wd);
+    // Landing bob: a damped spring kicked when a fly touches down (stalks are stiff, flies are ~1 mg).
+    sl.bobV += (-sl.bob * 60 - sl.bobV * 6) * dt; sl.bob += sl.bobV * dt;
+    let lx = Math.cos(sl.lean) * 0.1 + wd.x * wind * (0.08 + 0.55 * gust), lz = Math.sin(sl.lean) * 0.1 + wd.y * wind * (0.08 + 0.55 * gust);
+    lx += wd.x * sl.bob * 0.15; lz += wd.y * sl.bob * 0.15;
+    const ln = Math.hypot(lx, lz) || 1e-4, a = Math.min(ln, 1.1), dx = lx / ln, dz = lz / ln;
+    sl.h = h; sl.P2.set(dx * h * Math.sin(a), h * Math.cos(a * 0.85), dz * h * Math.sin(a));
+    sl.tip.set(sl.x, 0, sl.z).add(sl.P2);
+    sl.tan.set(sl.P2.x * 0.85, sl.P2.y - h * 0.55, sl.P2.z * 0.85).normalize();
+  }
+}
+function freeSlotNear(p) {
+  let best = -1, bd = Infinity;
+  for (let i = 0; i < slots.length; i++) { const sl = slots[i]; if (sl.taken >= 0) continue; const d = (sl.x - p.x) ** 2 + (sl.z - p.z) ** 2; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+function startLanding(b, bi) {
+  if (b.state) return; const k = freeSlotNear(b.pos); if (k < 0) return;
+  slots[k].taken = bi; b.slot = k; b.state = 1; b.releaseAt = 0;
+}
+function takeOff(b) {
+  if (b.slot >= 0) slots[b.slot].taken = -1;
+  b.state = 0; b.slot = -1; b.releaseAt = 0; b.restTimer = 6 + Math.random() * 14;
+  const yaw = b.perchYaw ?? 0, side = Math.random() < 0.5 ? -1 : 1;
+  b.vel.set(Math.cos(yaw) * 3 * L - Math.sin(yaw) * side * 1.5 * L, 5 * L, -Math.sin(yaw) * 3 * L - Math.cos(yaw) * side * 1.5 * L);
+}
+function requestPerching(v) {
+  perch.requested = !!v;
+  boids.forEach((b, i) => {
+    if (perch.requested) startLanding(b, i);
+    else if (b.state) b.releaseAt = perch.clock + 0.1 + (i % 17) * 0.16;
+  });
+}
+const _pt = new THREE.Vector3();
+function updatePerching(dt) {
+  perch.clock += dt;
+  const foot = 0.42 * L, wd = grassU.uWindDir.value;
+  boids.forEach((b, i) => {
+    if (specimen) { if (b.state) takeOff(b); return; }       // no stalks in the dark: everyone flies
+    if (!b.state) {
+      if (perch.auto && !perch.requested && (b.restTimer -= dt) <= 0) startLanding(b, i);
+      if (perch.requested && !b.state) startLanding(b, i);
+      return;
+    }
+    if (b.releaseAt && perch.clock >= b.releaseAt) { takeOff(b); return; }
+    if (perch.auto && !perch.requested && b.state === 2 && (b.restLeft -= dt) <= 0) { takeOff(b); return; }
+    const sl = slots[b.slot];
+    _pt.copy(sl.tip); _pt.y += foot;
+    if (b.state === 1) {
+      // Approach from above, then descend onto the tip.
+      const horiz = Math.hypot(_pt.x - b.pos.x, _pt.z - b.pos.z);
+      if (horiz > 2 * L) _pt.y += Math.min(horiz * 0.5, 3 * L);
+      _t.subVectors(_pt, b.pos); const dist = _t.length(), speed = Math.min(b.maxSpeed || 2 * L, dist * 1.8);
+      const f = dist > 0 ? Math.min(1, dt * speed / dist) : 0;
+      b.pos.addScaledVector(_t, f);
+      if (dist > 0) b.vel.copy(_t).multiplyScalar(speed / dist); else b.vel.set(0, 0, 0);
+      if (dist < 0.2 * L && horiz <= 2 * L) {
+        b.state = 2; sl.bobV -= 0.6; b.restLeft = 3 + Math.random() * 9;
+        b.perchYaw = Math.atan2(wd.y, -wd.x) + sl.yawJ;               // settle facing into the wind
+      }
+    }
+    if (b.state === 2) { b.pos.copy(_pt); b.vel.set(0, 0, 0); }
+  });
+}
+const _pq2 = new THREE.Quaternion(), _tq = new THREE.Quaternion(), _upV = new THREE.Vector3(0, 1, 0);
+function orientPerched(b, dt) {
+  const sl = slots[b.slot];
+  // Stand on the tip: yaw into the wind, tilt with the stalk's tip tangent.
+  _pq2.setFromEuler(_e.set(0, b.perchYaw, 0));
+  _tq.setFromUnitVectors(_upV, sl.tan);
+  _pq2.premultiply(_tq);
+  b.quat.slerp(_pq2, 1 - Math.exp(-dt * 6));
+  b.roll *= Math.exp(-dt * 6); b.yaw = b.perchYaw;
+}
+
+// ───────────────────────── Lens + post: physical depth of field, grade, vignette, grain ─────────────────────────
+// Focal length on a full-frame (36×24 mm) sensor sets the field of view. Depth of field uses the thin-lens
+// circle of confusion: c = f² / (N·(s − f)) · |z − s| / z, converted from sensor mm to pixels.
+const lens = { focal: 35, fstop: 16, dof: true };
+let focusDist = 30;
+function applyLens() { camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(12 / lens.focal)); camera.updateProjectionMatrix(); }
+let sceneRT = null;
+const postMat = new THREE.ShaderMaterial({
+  uniforms: { tColor: { value: null }, tDepth: { value: null }, uNear: { value: 0.1 }, uFar: { value: 6000 }, uFocus: { value: 30 },
+    uCoc: { value: 0 }, uMaxBlur: { value: 14 }, uSat: { value: 1 }, uEye: { value: 0 }, uCell: { value: 20 }, uSunUV: { value: new THREE.Vector2() }, uSSR: { value: 0 }, uProj: { value: new THREE.Matrix4() }, uProjInv: { value: new THREE.Matrix4() }, uCamWorld: { value: new THREE.Matrix4() }, uViewM: { value: new THREE.Matrix4() }, uProbe: { value: null }, uGust: worldU.uGust, uWorldTime: worldU.uWorldTime, uWindDir: worldU.uWindDir, uWind: worldU.uWind, uShafts: { value: 0 }, uShaftCol: { value: new THREE.Color() }, uRes: { value: new THREE.Vector2() }, uTime: { value: 0 }, uDof: { value: 1 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0., 1.); }`,
+  fragmentShader: `#include <packing>
+    uniform sampler2D tColor, tDepth; uniform float uNear, uFar, uFocus, uCoc, uMaxBlur, uTime, uDof, uSat, uEye, uCell, uShafts; uniform vec2 uSunUV; uniform vec3 uShaftCol;
+    uniform float uSSR, uWorldTime, uWind; uniform mat4 uProj, uProjInv, uCamWorld, uViewM; uniform samplerCube uProbe; uniform sampler2D uGust; uniform vec2 uWindDir;
+    float G(vec2 p){ return textureLod(uGust, p / 64.0, 0.0).r; }
+    ` + RIPPLE_GLSL + `
+    vec3 viewPos(vec2 uv){ float d = texture2D(tDepth, uv).x; vec4 v = uProjInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return v.xyz / v.w; }
+    float h3(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    // Never let a non-finite sample (NaN/Inf from any upstream shader) spread through the blur gathers.
+    // Bit-level test: isnan() may be optimised away by fast-math compilers; exponent bits all set = NaN/Inf.
+    bool badf(float x){ return (floatBitsToUint(x) & 0x7f800000u) == 0x7f800000u; }
+    bool bad(vec3 c){ return badf(c.x) || badf(c.y) || badf(c.z); }
+    vec3 fetch(vec2 uv){ vec3 c = texture2D(tColor, uv).rgb; return bad(c) ? vec3(0.0) : clamp(c, vec3(0.0), vec3(8.0)); }
+    // Hexagonal ommatidia lattice: returns the cell centre (pixels) and the offset inside the cell (in cell units).
+    vec2 hexCell(vec2 p, float s, out vec2 g){ vec2 r = vec2(1.0, 1.7320508), h = r * 0.5; vec2 q = p / s;
+      vec2 a = mod(q, r) - h, b = mod(q - h, r) - h; g = dot(a, a) < dot(b, b) ? a : b; return (q - g) * s; } uniform vec2 uRes; varying vec2 vUv;
+    float linZ(vec2 uv){ return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, uNear, uFar); }
+    float coc(float z){ return min(uCoc * abs(z - uFocus) / max(z, 1e-3), uMaxBlur); }
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){
+      vec4 src = texture2D(tColor, vUv);
+      vec3 col = clamp(src.rgb, vec3(0.0), vec3(8.0));
+      if (bad(src.rgb)) {                                   // heal an invalid pixel from its valid neighbours
+        vec2 px = 1.0 / uRes; vec3 a = vec3(0.0); float n = 0.0;
+        for (int i = 0; i < 8; i++) { float ang = float(i) * 0.7854; vec3 c = texture2D(tColor, vUv + vec2(cos(ang), sin(ang)) * px * 1.5).rgb;
+          if (!bad(c)) { a += min(c, vec3(8.0)); n += 1.0; } }
+        col = n > 0.0 ? a / n : vec3(0.0);
+      }
+      // Stochastic screen-space reflections (water pixels are marked with alpha 0.5). March the reflected ray in
+      // view space with growing steps, test against the depth buffer, refine with a binary search. Rays are
+      // jittered inside a small cone (glossy ripples) and start at a per-pixel random offset, trading banding
+      // for fine noise. Misses, off-screen exits and screen edges fall back to the reflection probe.
+      if (uSSR > 0.5 && src.a > 0.25 && src.a < 0.75) {
+        vec3 vp = viewPos(vUv), wp = (uCamWorld * vec4(vp, 1.0)).xyz;
+        vec3 nW = rippleN(wp.xz, uWorldTime), nV = normalize((uViewM * vec4(nW, 0.0)).xyz);
+        vec3 Vv = normalize(-vp), Rv = reflect(-Vv, nV);
+        float F = 0.02 + 0.98 * pow(1.0 - max(dot(nV, Vv), 0.0), 5.0);
+        vec3 jit = vec3(h3(vec3(gl_FragCoord.xy, uTime)), h3(vec3(gl_FragCoord.yx, uTime + 1.7)), h3(vec3(gl_FragCoord.xy * 1.3, uTime + 3.1))) - 0.5;
+        Rv = normalize(Rv + jit * (0.004 + 0.02 * uWind));                         // small cone: glossy, little noise
+        vec3 p = vp; float stp = 0.6 * (1.0 + 0.35 * h3(vec3(gl_FragCoord.xy, uTime * 0.37))); vec2 hitUV = vec2(-1.0); float conf = 0.0;
+        for (int i = 0; i < 36; i++) {
+          vec3 q = p + Rv * stp; vec4 cl = uProj * vec4(q, 1.0); vec2 suv = cl.xy / cl.w * 0.5 + 0.5;
+          if (suv.x < 0.0 || suv.x > 1.0 || suv.y < 0.0 || suv.y > 1.0 || q.z > -uNear) break;
+          float sceneZ = -viewPos(suv).z, rayZ = -q.z;
+          if (rayZ > sceneZ && rayZ - sceneZ < stp * 2.0 + 0.5) {
+            vec3 a = p, b = q;                                                          // binary refinement
+            for (int j = 0; j < 5; j++) { vec3 m = (a + b) * 0.5; vec4 cm = uProj * vec4(m, 1.0); vec2 mu = cm.xy / cm.w * 0.5 + 0.5;
+              if (-m.z > -viewPos(mu).z) b = m; else a = m; }
+            vec4 cb = uProj * vec4(b, 1.0); hitUV = cb.xy / cb.w * 0.5 + 0.5;
+            vec2 e = smoothstep(0.0, 0.12, hitUV) * smoothstep(1.0, 0.88, hitUV); conf = e.x * e.y;
+            if (texture2D(tColor, hitUV).a < 0.75) conf = 0.0;                          // don't reflect water in water
+            break;
+          }
+          p = q; stp *= 1.24;
+        }
+        vec3 probe = textureCube(uProbe, (uCamWorld * vec4(Rv, 0.0)).xyz).rgb;
+        vec3 refl = conf > 0.0 ? mix(probe, texture2D(tColor, hitUV).rgb, conf) : probe;
+        col = col * (1.0 - F) + refl * F;
+      }
+      if (uEye > 0.5) {
+        // Compound eye: a slight barrel (wide-angle) warp, then each hexagonal facet shows one blurred sample —
+        // the acceptance angle of a single ommatidium — with dark pigment between the lenses.
+        vec2 c = vUv - 0.5; c *= 1.0 - 0.12 * dot(c, c);
+        vec2 px = (c + 0.5) * uRes, g; vec2 cen = hexCell(px, uCell, g);
+        vec3 acc = vec3(0.0);
+        for (int i = 0; i < 7; i++) { float a = float(i) * 0.8976; vec2 o = i == 0 ? vec2(0.0) : vec2(cos(a), sin(a)) * uCell * 0.28;
+          acc += texture2D(tColor, clamp((cen + o) / uRes, 0.0, 1.0)).rgb; }
+        col = acc / 7.0;
+        vec2 ag = abs(g); float hd = max(ag.x, dot(ag, vec2(0.5, 0.8660254)));   // hexagonal distance to facet edge
+        float rim = smoothstep(0.43, 0.5, hd);
+        col *= 1.0 - rim * 0.75;
+        col *= 1.0 + 0.12 * (1.0 - smoothstep(0.0, 0.3, length(g + vec2(0.12, 0.12))));   // corneal glint
+        gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+        return;
+      }
+      if (uDof > 0.5) {
+        float z = linZ(vUv), c0 = coc(z);
+        vec3 acc = col; float wsum = 1.0;
+        for (int i = 0; i < 28; i++) {
+          float fi = float(i) + 0.5, r = sqrt(fi / 28.0) * max(c0, uMaxBlur * 0.5), a = fi * 2.39996;
+          vec2 o = vec2(cos(a), sin(a)) * r / uRes;
+          float zs = linZ(vUv + o), cs = coc(zs);
+          // A sample contributes if its own blur disc reaches this pixel; nearer blurred samples may spill over.
+          float w = clamp((zs < z ? cs : min(cs, c0)) - r + 1.0, 0.0, 1.0);
+          if (zs < z && cs > c0) w *= clamp((c0 * c0 + 1.0) / (cs * cs), 0.04, 1.0);   // a blurred occluder spreads its light thinly over its disc
+          vec3 sc = texture2D(tColor, vUv + o).rgb; if (bad(sc)) w = 0.0; else sc = clamp(sc, vec3(0.0), vec3(8.0));
+          acc += sc * w; wsum += w;
+        }
+        col = acc / wsum;
+      }
+      // Sun shafts (crepuscular rays): march from this pixel toward the sun on screen, collecting bright, unoccluded
+      // sky. Blades, flies and cloud edges that block the sun carve dark gaps into the beams.
+      if (uShafts > 0.001) {
+        vec2 dlt = (uSunUV - vUv) / 40.0; vec2 suv = vUv; float illum = 1.0, sh = 0.0;
+        for (int i = 0; i < 40; i++) {
+          suv += dlt; vec2 cu = clamp(suv, 0.0, 1.0);
+          float sky = step(0.99999, texture2D(tDepth, cu).x);
+          vec3 sc = fetch(cu);
+          sh += sky * clamp(dot(sc, vec3(0.33)) - 1.1, 0.0, 1.5) * illum; illum *= 0.962;
+        }
+        col += uShaftCol * sh / 40.0 * uShafts * smoothstep(1.2, 0.0, length(uSunUV - vUv));
+      }
+      // Grade: slight warm highlights / cool shadows, then vignette.
+      float lum = dot(col, vec3(0.299, 0.587, 0.114));
+      col = max(mix(vec3(lum), col, uSat), 0.0);                  // the photo's polarized saturation
+      col *= mix(vec3(0.97, 1.0, 1.05), vec3(1.04, 1.0, 0.95), smoothstep(0.0, 0.8, lum));
+      col *= mix(1.0, smoothstep(1.05, 0.35, length((vUv - 0.5) * vec2(uRes.x / uRes.y, 1.0)) ), 0.35);
+      gl_FragColor = vec4(col, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      gl_FragColor.rgb += (hash(vUv * uRes + fract(uTime) * 91.7) - 0.5) * 0.025; // film grain
+    }`,
+  depthTest: false, depthWrite: false,
+});
+postMat.toneMapped = true;
+const postScene = new THREE.Scene(), postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat); postQuad.frustumCulled = false; postScene.add(postQuad);
+function ensureRT() {
+  const T = TIERS[tier];
+  if (!T.post && !compoundEye) { sceneRT?.dispose(); sceneRT = null; return; }
+  const w = Math.floor(innerWidth * renderer.getPixelRatio()), h = Math.floor(innerHeight * renderer.getPixelRatio());
+  if (sceneRT && sceneRT.width === w && sceneRT.height === h && sceneRT.samples === T.msaa) return;
+  sceneRT?.dispose();
+  sceneRT = new THREE.WebGLRenderTarget(w, h, { type: THREE.HalfFloatType, samples: T.msaa, depthTexture: new THREE.DepthTexture(w, h, THREE.UnsignedIntType) });
+  postMat.uniforms.tColor.value = sceneRT.texture; postMat.uniforms.tDepth.value = sceneRT.depthTexture; postMat.uniforms.uRes.value.set(w, h);
+}
+
+// ───────────────────────── Quality governor ─────────────────────────
+let qualityMode = 'auto', tier = startTier, lastTierChange = 0, goodSince = 0, blockedUp = { tier: -1, until: 0 };
+let fpsEMA = 60;
+function applyGrassCounts() {
+  const T = TIERS[tier];
+  nearField.geometry.instanceCount = Math.min(nearField.userData.max, Math.round(T.near * env.density));
+  farField.geometry.instanceCount = Math.min(farField.userData.max, Math.round(T.far * env.density));
+  pollenGeo.setDrawRange(0, T.pollen);
+  if (vineyard.userData.leaves) vineyard.userData.leaves.count = [16000, 30000, 48000, 66000][tier];
+  flowerGeo.setDrawRange(0, Math.round([120, 300, 600, 900][tier] * env.density * flowerScale * (env.scene === 'bliss' ? 1 : 0.4)));
+}
+function applyTier(t, why) {
+  tier = t; const T = TIERS[t];
+  renderer.setPixelRatio(Math.min(devicePixelRatio, T.dpr)); renderer.setSize(innerWidth, innerHeight);
+  const want = T.shadows > 0;
+  if (renderer.shadowMap.enabled !== want) { renderer.shadowMap.enabled = want; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
+  sunLight.castShadow = want;
+  if (want && sunLight.shadow.mapSize.x !== T.shadows) { sunLight.shadow.mapSize.set(T.shadows, T.shadows); sunLight.shadow.map?.dispose(); sunLight.shadow.map = null; }
+  applyGrassCounts(); ensureRT(); updatePond();
+  lastTierChange = performance.now(); updateQNote(why);
+}
+function governor(now) {
+  if (qualityMode !== 'auto' || now - lastTierChange < 2500) return;
+  const target = Math.min(params.performance.fpsLimit, 60);
+  if (fpsEMA < target * 0.8 && tier > 0) { blockedUp = { tier, until: now + 30000 }; applyTier(tier - 1, 'dropped — frame rate was low'); goodSince = 0; }
+  else if (tier === 0 && fpsEMA < 28 && boids.length > 120) {      // already Lowest and still slow: shed flies, not looks
+    params.count = Math.max(120, Math.round(boids.length * 0.75)); setCount(params.count); lastTierChange = now;
+    const el = document.getElementById('count'); if (el) { el.value = params.count; document.getElementById('count-v').textContent = params.count; }
+    updateQNote(`fewer flies (${params.count}) — frame rate was low`); }
+  else if (fpsEMA > target * 0.95 && tier < tierCeiling) {
+    if (!goodSince) goodSince = now;
+    if (now - goodSince > 8000 && !(blockedUp.tier === tier + 1 && now < blockedUp.until)) { applyTier(tier + 1, 'raised — headroom available'); goodSince = 0; }
+  } else goodSince = 0;
+}
+function updateQNote(why) {
+  document.getElementById('qnote').textContent = (qualityMode === 'auto' ? `Auto picked ${TIERS[tier].name}` + (why ? ` (${why})` : '') : `Fixed at ${TIERS[tier].name}`) +
+    ` · ${isMobile ? 'phone/tablet' : 'desktop'}, ${cores} cores${navigator.deviceMemory ? ', ' + mem + ' GB' : ''}. Depth of field needs High.`;
+}
+
+// ───────────────────────── Camera: lag, look-ahead, dead zone ─────────────────────────
+let shaftsOn = true;
+let following = true, lookAhead = true, viewMode = 'follow', povIdx = 0, povQuat = null, compoundEye = false;
+const POV_FOV = 100; // rectilinear limit; a real fly sees ~300° around itself
+const centre = new THREE.Vector3(), flockVel = new THREE.Vector3(), desired = new THREE.Vector3();
+function cameraFollow(dt) {
+  flockCentre(centre); flockVelocity(flockVel);
+  desired.copy(centre);
+  if (lookAhead) desired.addScaledVector(flockVel, 0.8);               // look-ahead: lead the direction of travel
+  _t.subVectors(desired, controls.target);
+  const dz = 6 * L, d = _t.length();                                   // dead zone: small drifts don't move the camera
+  if (d > dz) {
+    _t.multiplyScalar((1 - dz / d) * (1 - Math.exp(-dt * 1.6)));       // lag / smoothing
+    controls.target.add(_t); camera.position.add(_t);
+  }
+  // Keep the camera above the ground plane and out of the soil.
+  if (camera.position.y < 1.5) camera.position.y = 1.5;
+}
+
+// ───────────────────────── Film director (Follow the flock) ─────────────────────────
+// A small shot list a camera crew would use on a nature film. Each shot is a function of time u∈[0,1] and the
+// smoothed subject (centre C, heading h, right r, "back" = away from the hill so the hill sits behind the flock).
+// Framing: horizon level, rule of thirds with lead room on the side the flock is heading, never under the ground
+// or buried in grass. Transitions: hard cuts, or a 2 s eased blend for moves that stay on the same side.
+const dirS = { C: new THREE.Vector3(), h: new THREE.Vector3(1, 0, 0), cur: -1, t: 0, dur: 1, bag: [], blend: 1, userUntil: 0,
+  fromP: new THREE.Vector3(), fromT: new THREE.Vector3(), fromFocal: 35, fromF: 11, hero: 0, label: '' };
+const _P = new THREE.Vector3(), _T = new THREE.Vector3(), _r = new THREE.Vector3(), _bk = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
+const ss = (u) => u * u * u * (u * (u * 6 - 15) + 10), mixf = THREE.MathUtils.lerp;
+let focusGoal = 30, focusMode = 'flock';
+const SHOTS = [
+  { n: 'Establishing crane', dur: 13, cut: true, hill: true, fn: (u, k) => { const e = ss(u); _P.copy(k.C).addScaledVector(k.back, mixf(34, 12, e)); _P.y += mixf(18, 4, e);
+      _T.copy(k.C).addScaledVector(k.back, -mixf(90, 0, e)); _T.y += mixf(22, 0, e); return { focal: mixf(24, 35, e), f: 11, focus: 'flock', ox: 0 }; } },   // crane down from the hill to the flock
+  { n: 'Tracking dolly',     dur: 10, cut: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.r, 15).addScaledVector(k.back, 8).addScaledVector(k.h, mixf(-3, 4, u)); _P.y = k.C.y + 0.6; _T.copy(k.C); return { focal: 50, f: 9, focus: 'flock', ox: 0.33 }; } },
+  { n: 'Grass-level push-in', dur: 9, cut: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, mixf(28, 11, ss(u))); _P.y = k.G * 0.7; _T.copy(k.C); return { focal: 35, f: 4, focus: 'flock', ox: 0.2, low: true }; } },
+  { n: 'Orbiting arc',       dur: 12, cut: false, fn: (u, k) => { const a = u * 2.1 - 0.6; _P.copy(k.C).addScaledVector(k.r, Math.cos(a) * 14).addScaledVector(k.h, Math.sin(a) * 14); _P.y += k.G * 0.35; _T.copy(k.C); return { focal: 35, f: 8, focus: 'flock', ox: 0 }; } },
+  { n: 'Overhead',           dur: 8,  cut: true, fn: (u, k) => { _P.copy(k.C); _P.y += mixf(12, 8, u); _T.copy(k.C); return { focal: 35, f: 11, focus: 'flock', ox: 0, top: true }; } },
+  { n: 'Telephoto from afar', dur: 11, cut: true, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 60).addScaledVector(k.r, mixf(-8, 8, u)); _P.y = k.C.y + 6; _T.copy(k.C); return { focal: 135, f: 8, focus: 'flock', ox: 0.25 }; } },
+  { n: 'Rack focus to the hill', dur: 9, cut: false, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 16); _P.y += 2; _T.copy(k.C).addScaledVector(k.back, -30); _T.y += 3; return { focal: 85, f: 5.6, focus: u > 0.35 && u < 0.78 ? 'hill' : 'flock', ox: -0.25 }; } },
+  { n: 'Hero close-up',      dur: 10, cut: true, fn: (u, k) => { const b = k.hero; _P.copy(b.pos).addScaledVector(k.h, -3.2).addScaledVector(k.r, 1.6); _P.y += 0.7; _T.copy(b.pos); return { focal: 60, f: 8, focus: 'hero', ox: 0.25 }; } },
+];
+function nextShot(first) {
+  const hasHill = PRESETS[env.scene].hill > 0;
+  if (!dirS.bag.length) { dirS.bag = SHOTS.map((_, i) => i).filter(i => hasHill || !SHOTS[i].hill).filter(i => i !== dirS.cur).sort(() => Math.random() - 0.5); }
+  const i = first ? (boids.length > 200 ? 0 : 1) : dirS.bag.pop(), sh = SHOTS[i];   // small flock: open on the dolly; a swarm: open wide on the crane
+  dirS.fromP.copy(camera.position); dirS.fromT.copy(controls.target); dirS.fromFocal = lens.focal; dirS.fromF = lens.fstop;
+  dirS.blend = sh.cut || first ? 1 : 0;
+  dirS.cur = i; dirS.t = 0; dirS.dur = sh.dur; dirS.label = sh.n;
+  dirS.hero = Math.floor(Math.random() * boids.length);
+  return sh;
+}
+function director(dt) {
+  flockCentre(centre); flockVelocity(flockVel);
+  if (dirS.cur < 0) { dirS.C.copy(centre); if (flockVel.lengthSq() > 1e-6) dirS.h.set(flockVel.x, 0, flockVel.z).normalize(); nextShot(true); }
+  dirS.C.lerp(centre, 1 - Math.exp(-dt / 0.6));
+  _t.set(flockVel.x, 0, flockVel.z);
+  if (_t.length() > 1 * L) dirS.h.lerp(_t.normalize(), 1 - Math.exp(-dt / 2)).normalize();   // a milling flock has no heading
+  _r.crossVectors(dirS.h, UPV).normalize();
+  if (PRESETS[env.scene].hill) _bk.set(dirS.C.x + 2000, 0, dirS.C.z + 4200).normalize(); else _bk.set(Math.cos(0.6), 0, Math.sin(0.6));
+  const k = { C: dirS.C, h: dirS.h, r: _r, back: _bk, G: env.grassH * MM, hero: boids[dirS.hero % boids.length] };
+  let sh = SHOTS[dirS.cur];
+  dirS.t += dt; if (dirS.t >= dirS.dur) sh = nextShot(false);
+  const u = Math.min(1, dirS.t / dirS.dur), res = sh.fn(u, k);
+  // Ground / grass rule: stay above the terrain, and above the grass tips unless this is the grass-level shot.
+  _P.y = Math.max(_P.y, groundClear(_P.x, _P.z) + (res.low ? 2 : k.G * 1.15));
+  // Rule of thirds with lead room: aim off-centre so the empty two-thirds is on the side the flock is heading.
+  if (res.ox && !res.top) {
+    const fwd = _t.subVectors(_T, _P), d = fwd.length(); const right = new THREE.Vector3().crossVectors(fwd, UPV).normalize();
+    const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect), halfW = d * Math.tan(hfov / 2);
+    const side = Math.sign(right.dot(dirS.h)) || 1;
+    _T.addScaledVector(right, side * Math.abs(res.ox) * halfW);
+  }
+  // Blend (2 s, eased) or cut.
+  let focal = res.focal, fst = res.f;
+  if (dirS.blend < 1) {
+    dirS.blend = Math.min(1, dirS.blend + dt / 2); const e = ss(dirS.blend);
+    _P.lerpVectors(dirS.fromP, _P, e); _T.lerpVectors(dirS.fromT, _T, e);
+    focal = Math.exp(mixf(Math.log(dirS.fromFocal), Math.log(res.focal), e)); fst = mixf(dirS.fromF, res.f, e);
+  }
+  camera.position.copy(_P); controls.target.copy(_T);
+  if (res.top) camera.up.copy(dirS.h); else camera.up.set(0, 1, 0);
+  camera.lookAt(_T);
+  if (Math.abs(lens.focal - focal) > 0.05) { lens.focal = focal; applyLens(); }
+  lens.fstop = fst;
+  focusMode = res.focus;
+  focusGoal = res.focus === 'hill' ? camera.position.distanceTo(_t.set(-2000, 600, -4200))
+            : camera.position.distanceTo(res.focus === 'hero' ? k.hero.pos : dirS.C);
+  if (dirS.blend >= 1 && dirS.t < dt * 1.5 && sh.cut) focusDist = focusGoal;   // snap focus on a cut
+}
+
+// ───────────────────────── The photograph (signature views) ─────────────────────────
+// Each preset has the framing of its reference photo: eye height (1.7 m), 35 mm, f/11, focused far, horizon
+// low, hill left of centre. After placing the camera it behaves like free orbit, so you can walk in and probe.
+const SIGNATURE = {
+  bliss:  { P: [500, 170, 2600],   T: [-1700, 470, -4200], focal: 35, f: 11 },
+  autumn: { P: [-1950, 168, -560], T: [-1400, 430, -4200], focal: 35, f: 11 },
+  meadow: { P: [-14, 9, -4],      T: [-14, 5, -90],       focal: 24, f: 8 },    // a fly's-height look across the puddle
+};
+function placePhotograph() {
+  const S = SIGNATURE[env.scene];
+  worldU.uNearCull.value = 1;
+  camera.position.set(S.P[0], S.P[1] + groundClear(S.P[0], S.P[2]), S.P[2]); controls.target.set(...S.T); camera.up.set(0, 1, 0);   // eye height above the local ground
+  lens.focal = S.focal; lens.fstop = S.f; applyLens(); syncLensUI();
+  controls.minDistance = 1.5; controls.maxDistance = 20000; controls.update();
+  focusDist = focusGoal = camera.position.distanceTo(controls.target);
+}
+function syncLensUI() {
+  for (const [id, v, fmt] of [['focal', lens.focal, x => Math.round(x) + ' mm'], ['fstop', lens.fstop, x => 'f/' + x.toFixed(1)]]) {
+    const el = document.getElementById(id); if (!el) continue; el.value = v; document.getElementById(id + '-v').textContent = fmt(v);
+  }
+}
+
+// ───────────────────────── Through a fly's eyes ─────────────────────────
+// The camera sits on the fly's head, facing along its body axis (+x in the fly's frame), and inherits its
+// bank and pitch. Flies see ~300° with ~750 ommatidia per eye, each sampling a ~5° patch: very wide,
+// very coarse, and effectively everything in focus (tiny apertures), so depth of field is off here.
+const Q_CAM = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -Math.PI / 2); // camera −z → fly +x
+const _fwd = new THREE.Vector3(), _up = new THREE.Vector3(), _pq = new THREE.Quaternion();
+// Gaze stabilisation, modelled on how flies actually look: the head stays nearly level (only ~20% of body roll,
+// capped at 7°), gaze follows the low-passed flight direction rather than the body, and heading changes happen as
+// brief saccades between fixations (real saccades ≈ 50 ms; slowed to 140 ms so it's comfortable to watch).
+function sd(st, goal, w, dt) { const x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), c = st.x - goal, t = (st.v + w * c) * dt; st.v = (st.v - w * t) * e; st.x = goal + (c + t) * e; }
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+let gz = null; const _vS = new THREE.Vector3(), _dir = new THREE.Vector3();
+function flyEyeCamera(dt) {
+  const b = boids[povIdx % boids.length];
+  const heading = b.state === 2 ? _fwd.set(1, 0, 0).applyQuaternion(b.quat) : b.vel;   // perched: sway with the stalk
+  if (!povQuat || !gz) { povQuat = true; _vS.copy(heading);
+    gz = { yaw: Math.atan2(-heading.z, heading.x), pitch: { x: 0, v: 0 }, roll: { x: 0, v: 0 }, px: { x: b.pos.x, v: 0 }, py: { x: b.pos.y, v: 0 }, pz: { x: b.pos.z, v: 0 }, sT: 1, sFrom: 0, sBy: 0, hold: 0 }; }
+  _vS.lerp(heading, 1 - Math.exp(-dt / 0.35));
+  const sp = _vS.length() || 1, yawT = Math.atan2(-_vS.z, _vS.x), err = wrapA(yawT - gz.yaw);
+  if (gz.sT >= 1) {                                          // fixation, with slow optomotor drift
+    gz.yaw += err * (1 - Math.exp(-dt * 0.8));
+    gz.hold = Math.abs(err) > 0.17 ? gz.hold + dt : 0;
+    if (Math.abs(err) > 0.32 || gz.hold > 0.5) { gz.sT = 0; gz.sFrom = gz.yaw; gz.sBy = err; gz.hold = 0; }
+  } else {                                                   // saccade
+    gz.sT = Math.min(1, gz.sT + dt / 0.14); const u = gz.sT, k = u * u * u * (u * (u * 6 - 15) + 10);
+    gz.yaw = gz.sFrom + gz.sBy * k;
+  }
+  sd(gz.pitch, THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(_vS.y / sp, -1, 1)) * 0.5, -0.35, 0.35), 3, dt);
+  sd(gz.roll, THREE.MathUtils.clamp(b.roll * 0.2, -0.12, 0.12), 4, dt);
+  sd(gz.px, b.pos.x, 14, dt); sd(gz.py, b.pos.y + 0.12 * L, 9, dt); sd(gz.pz, b.pos.z, 14, dt);
+  const cp = Math.cos(gz.pitch.x); _dir.set(Math.cos(gz.yaw) * cp, Math.sin(gz.pitch.x), -Math.sin(gz.yaw) * cp);
+  camera.position.set(gz.px.x, gz.py.x, gz.pz.x).addScaledVector(_dir, 0.55 * L);
+  camera.up.set(0, 1, 0).applyAxisAngle(_dir, gz.roll.x);
+  controls.target.copy(camera.position).addScaledVector(_dir, 5 * L); camera.lookAt(controls.target);
+  const vf = Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(55)) / camera.aspect))); // 110° horizontal
+  if (Math.abs(camera.fov - vf) > 0.01) { camera.fov = vf; camera.updateProjectionMatrix(); }
+}
+
+// ───────────────────────── Frame update ─────────────────────────
+const buckets = [[], [], [], []];
+// Triangle budget per tier: detail LODs are filled nearest-first up to these caps; everything else is a speck.
+const LOD_CAP = [[0, 0, 40], [4, 24, 90], [8, 48, 160], [12, 64, 240]], order = [];
+let drawnTris = 0, simTime = 0;
+const _sv = new THREE.Vector3(), liveCand = [];
+function update(dt) {
+  const sdt = dt * params.performance.simSpeed;
+  simTime += sdt;
+  if (params.features.run) stepBoids(sdt);
+  updateSlots(simTime, sdt); uploadStalks();
+  if (params.features.run) updatePerching(sdt);
+
+  const T = TIERS[tier], fpx = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  buckets[0].length = buckets[1].length = buckets[2].length = buckets[3].length = 0; liveCand.length = 0; order.length = 0;
+  for (let i = 0; i < boids.length; i++) {
+    const b = boids[i]; if (b.state === 2) orientPerched(b, sdt); else orient(b, sdt);
+    b.rig.foldTgt = b.state === 2 ? 1 : 0;
+    b.rig.blur = wingBlur && flapping && params.performance.simSpeed >= 0.45 && b.rig.fold < 0.25;
+    advanceRig(b.rig, sdt);
+    const px = (L * fpx) / Math.max(1e-4, camera.position.distanceTo(b.pos)); b.px = px; b.row = -1;
+    if (viewMode === 'pov' && i === povIdx % boids.length) continue;   // don't render the fly we're riding
+    order.push(i);
+  }
+  order.sort((a, b) => boids[b].px - boids[a].px);
+  { const cap = LOD_CAP[tier], n = [0, 0, 0];
+    for (const i of order) { const px = boids[i].px; let lod = px > 150 * T.lodBias ? 0 : px > 45 * T.lodBias ? 1 : px > 12 ? 2 : 3;
+      lod = Math.max(lod, T.minLod); while (lod < 3 && n[lod] >= cap[lod]) lod++;
+      if (lod < 3) { n[lod]++; liveCand.push(i); } buckets[lod].push(i); } }
+  // Biggest-on-screen flies get live rows (own wingbeat, legs); the rest use the shared baked rows.
+  for (let r = 0; r < Math.min(LIVE_ROWS, liveCand.length); r++) { const b = boids[liveCand[r]]; b.row = r; writeBones(r, b.rig, sdt); }
+  writeAtlas();
+  boneTex.needsUpdate = true;
+  if (fanMesh) {
+    let n = 0; fanMat.uniforms.uTime.value = simTime;
+    for (let i = 0; i < boids.length; i++) { const b = boids[i];
+      if (!b.rig.blur || (viewMode === 'pov' && i === povIdx % boids.length)) continue;
+      _m.compose(b.pos, _q.copy(b.quat).multiply(Q_UP), flyScale(b)); fanMesh.setMatrixAt(n++, _m); }
+    fanMesh.count = n; fanMesh.instanceMatrix.needsUpdate = true;
+  }
+  drawnTris = 0;
+  lodMeshes.forEach((m, li) => {
+    const ids = buckets[li], fly = m.geometry.attributes.flyIdx;
+    for (let k = 0; k < ids.length; k++) { const b = boids[ids[k]]; _m.compose(b.pos, _q.copy(b.quat).multiply(Q_UP), flyScale(b)); m.setMatrixAt(k, _m); if (fly) fly.array[k] = b.row >= 0 ? b.row : bakedRow(b.rig); }
+    m.count = ids.length; m.instanceMatrix.needsUpdate = true; if (fly) fly.needsUpdate = true; drawnTris += ids.length * m.userData.tris;
+  });
+  updateHeroSplat(dt);
+  if (viewMode === 'pov' && boids.length) flyEyeCamera(dt);
+  else if (viewMode === 'follow' && performance.now() > dirS.userUntil) director(dt);
+  else { if (viewMode === 'follow') cameraFollow(dt); controls.update();
+    const gy = groundClear(camera.position.x, camera.position.z) + 1.5; if (camera.position.y < gy) { camera.position.y = gy; } }
+
+  // Grass + pollen follow the camera; sun direction in view space for translucency.
+  grassU.uTime.value = simTime; worldU.uWorldTime.value = simTime; worldU.uWind.value = env.wind; grassU.uWind.value = env.wind; grassU.uHeight.value = env.grassH * MM;
+  { camera.getWorldDirection(_sv); const kk = THREE.MathUtils.smoothstep(lens.focal, 40, 90), fx = camera.position.x + _sv.x * 30, fz = camera.position.z + _sv.z * 30;
+    grassU.uCenter.value.set(mixf(fx, controls.target.x, kk), mixf(fz, controls.target.z, kk)); }
+  camera.updateMatrixWorld();
+  grassU.uSunView.value.copy(sunDir).transformDirection(camera.matrixWorldInverse);
+  flowers.material.uniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)) * 0.6;
+  drawnTris += nearField.geometry.instanceCount * nearField.userData.tris + farField.geometry.instanceCount * farField.userData.tris;
+  sky.position.copy(camera.position);
+
+  // Sun + shadow frustum wrapped around the flock.
+  const R = Math.max(params.bounds * L * 1.2, 12);
+  sunLight.target.position.copy(controls.target);
+  sunLight.position.copy(controls.target).addScaledVector(sunDir, R * 4);
+  const sc = sunLight.shadow.camera;
+  if (sc.right !== R) { Object.assign(sc, { left: -R, right: R, top: R, bottom: -R, near: 0.1, far: R * 10 }); sc.updateProjectionMatrix(); }
+
+  if (window.__norender) return;
+  bakeClouds(false);
+  if (tier >= 2 && performance.now() - lastCapture > 15000) captureProbe();      // clouds drift into reflections
+  // Autofocus on the flock (eased, like a focus puller).
+  if (viewMode === 'photo') { focusGoal = camera.position.distanceTo(controls.target); focusMode = 'hill'; }
+  else if (!(viewMode === 'follow' && performance.now() > dirS.userUntil)) { flockCentre(centre); focusGoal = camera.position.distanceTo(centre); focusMode = 'flock'; }
+  focusDist += (focusGoal - focusDist) * (1 - Math.exp(-dt * (focusMode === 'hill' ? 1.2 : 3)));
+  focusDist = Math.max(focusDist, lens.focal * 0.13);
+  if (viewMode === 'photo' && focusDist > 3000) focusDist = 3000;          // ≈ hyperfocal for 35 mm f/11: everything from ~4 m sharp                    // macro guard: keep s > 1.3 f
+
+  const eyeOn = compoundEye && viewMode === 'pov';
+  if (T.post || eyeOn) {
+    ensureRT();
+    const f = lens.focal, s = Math.max(focusDist * 10, f * 1.05); // mm
+    const cocMM = (f * f) / (lens.fstop * (s - f));
+    Object.assign(postMat.uniforms.uNear, { value: camera.near }); postMat.uniforms.uFar.value = camera.far;
+    postMat.uniforms.uFocus.value = focusDist; postMat.uniforms.uCoc.value = cocMM / 24 * sceneRT.height;
+    postMat.uniforms.uMaxBlur.value = 7 * renderer.getPixelRatio(); postMat.uniforms.uTime.value = simTime;
+    postMat.uniforms.uDof.value = lens.dof && T.post >= 2 && viewMode !== 'pov' ? 1 : 0;
+    postMat.uniforms.uSSR.value = pondProbe.visible && waterU.uMode.value > 0.5 ? 1 : 0;
+    if (postMat.uniforms.uSSR.value) { const U = postMat.uniforms; U.uProj.value.copy(camera.projectionMatrix); U.uProjInv.value.copy(camera.projectionMatrixInverse);
+      U.uCamWorld.value.copy(camera.matrixWorld); U.uViewM.value.copy(camera.matrixWorldInverse); U.uProbe.value = probeRT.texture; }
+    postMat.uniforms.uEye.value = eyeOn ? 1 : 0;
+    { camera.getWorldDirection(_sv); const facing = _sv.dot(sunDir);
+      _t.copy(camera.position).addScaledVector(sunDir, 3000).project(camera);
+      postMat.uniforms.uSunUV.value.set(_t.x * 0.5 + 0.5, _t.y * 0.5 + 0.5);
+      postMat.uniforms.uShafts.value = shaftsOn ? THREE.MathUtils.smoothstep(facing, 0.15, 0.6) * (1 - 0.5 * worldU.uOvercast.value) * 0.9 : 0;
+      postMat.uniforms.uShaftCol.value.copy(grassU.uSunCol.value); }
+    // One ommatidium ≈ 4.5° of visual angle, converted to pixels for this field of view.
+    const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect);
+    postMat.uniforms.uCell.value = sceneRT.width * THREE.MathUtils.degToRad(4.5) / hfov;
+    renderer.setRenderTarget(sceneRT); renderer.render(scene, camera);
+    renderer.setRenderTarget(null); renderer.render(postScene, postCam);
+  } else {
+    renderer.setRenderTarget(null); renderer.render(scene, camera);
+  }
+}
+
+let lastStats = 0;
+function stats(now) {
+  if (now - lastStats < 500) return; lastStats = now;
+  document.getElementById('stats').innerHTML =
+    `<b>${fpsEMA.toFixed(0)}</b> fps · ${TIERS[tier].name}${qualityMode === 'auto' ? ' (auto)' : ''} · ${boids.length} flies (${boids.filter(b => b.state === 2).length} perched) · ${((nearField.geometry.instanceCount + farField.geometry.instanceCount) / 1000).toFixed(1)}k blades<br>` +
+    `${viewMode === 'follow' && performance.now() > dirS.userUntil ? '🎬 ' + dirS.label + ' · ' : ''}${(drawnTris / 1000).toFixed(0)}k tris · ${renderer.info.render.calls} draw calls · ${lens.focal}mm f/${lens.fstop.toFixed(1)}`;
+}
+
+// ───────────────────────── UI ─────────────────────────
+const panel = document.getElementById('panel');
+if (isMobile || innerWidth < 640) panel.classList.add('hidden');
+document.getElementById('panelBtn').onclick = () => panel.classList.toggle('hidden');
+function slider(id, get, set, fmt = v => v) { const el = document.getElementById(id), out = document.getElementById(id + '-v');
+  el.value = get(); out.textContent = fmt(+el.value); el.addEventListener('input', () => { set(+el.value); out.textContent = fmt(+el.value); }); }
+function check(id, get, set) { const el = document.getElementById(id); el.checked = get(); el.addEventListener('change', () => set(el.checked)); }
+const f1 = v => v.toFixed(1), bl = v => v.toFixed(1) + ' L';
+slider('count', () => params.count, v => { params.count = v; setCount(v); });
+slider('separation', () => params.forces.separation, v => params.forces.separation = v, f1);
+slider('alignment', () => params.forces.alignment, v => params.forces.alignment = v, f1);
+slider('cohesion', () => params.forces.cohesion, v => params.forces.cohesion = v, f1);
+slider('sepr', () => params.perception.separation, v => params.perception.separation = v, bl);
+slider('vision', () => params.perception.flock, v => params.perception.flock = v, bl);
+slider('maxspeed', () => params.speed.max, v => params.speed.max = v, v => v.toFixed(1) + ' L/s');
+slider('simspeed', () => params.performance.simSpeed, v => params.performance.simSpeed = v, v => v.toFixed(1) + '×');
+slider('fps', () => params.performance.fpsLimit, v => params.performance.fpsLimit = v);
+slider('bounds', () => params.bounds, v => params.bounds = v, v => v + ' L');
+function applyPreset(name) {
+  const P = PRESETS[name]; env.scene = name;
+  Object.assign(env, { sunElev: P.sunElev, sunAz: P.sunAz, wind: P.wind, grassH: P.grassH, haze: P.haze });
+  worldU.uHill.value = P.hill; worldU.uShape.value = name === 'bliss' ? 1 : 0; worldU.uAutumn.value = P.autumn; worldU.uOvercast.value = P.overcast; presetFog = P.fog;
+  worldU.uVine.value = P.vine; worldU.uClouds.value = P.clouds;
+  worldU.uPond.value = P.pond ? 1 : 0; const pc = document.getElementById('t-pond'); if (pc) pc.checked = !!P.pond; updatePond();
+  treeGroup.visible = false; crestTrees.visible = name === 'autumn'; meadowTrees.visible = name === 'meadow'; vineyard.visible = name === 'autumn';
+  updateSun();
+  for (const [id, v] of [['wind', env.wind], ['gheight', env.grassH], ['sun', env.sunElev], ['sunaz', env.sunAz], ['haze', env.haze]]) {
+    const el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
+  }
+}
+document.getElementById('preset').onchange = (e) => { applyPreset(e.target.value); bakeClouds(true); setTimeout(captureProbe, 0); if (viewMode === 'photo') placePhotograph(); else if (viewMode === 'follow') dirS.cur = -1; };
+slider('wind', () => env.wind, v => env.wind = v, f1);
+slider('gheight', () => env.grassH, v => env.grassH = v, v => v + ' mm');
+slider('density', () => env.density, v => { env.density = v; applyGrassCounts(); }, v => Math.round(v * 100) + '%');
+slider('sun', () => env.sunElev, v => { env.sunElev = v; updateSun(); reprobe(); }, v => v + '°');
+let probeTimer = 0; const reprobe = () => { clearTimeout(probeTimer); probeTimer = setTimeout(captureProbe, 250); };
+slider('sunaz', () => env.sunAz, v => { env.sunAz = v; updateSun(); bakeClouds(true); reprobe(); }, v => v + '°');
+slider('haze', () => env.haze, v => { env.haze = v; updateSun(); }, f1);
+slider('focal', () => lens.focal, v => { lens.focal = v; applyLens(); }, v => v + ' mm');
+slider('fstop', () => lens.fstop, v => lens.fstop = v, v => 'f/' + v.toFixed(1));
+check('t-mouse', () => params.features.followMouse, v => params.features.followMouse = v);
+check('t-layer', () => params.features.layering, v => params.features.layering = v);
+check('t-wrap', () => params.features.wrapSpace, v => params.features.wrapSpace = v);
+check('t-run', () => params.features.run, v => params.features.run = v);
+check('t-flap', () => flapping, v => flapping = v);
+check('t-legs', () => wiggling, v => wiggling = v);
+check('t-blur', () => wingBlur, v => wingBlur = v);
+check('t-shafts', () => shaftsOn, v => shaftsOn = v);
+check('t-pond', () => worldU.uPond.value > 0.5, v => { worldU.uPond.value = v ? 1 : 0; updatePond(); });
+check('t-spec', () => specimen, v => setSpecimen(v));
+const perchBtn = document.getElementById('perchBtn');
+perchBtn.onclick = () => { requestPerching(!perch.requested); perchBtn.textContent = perch.requested ? 'Take off' : 'Perch on grass'; };
+check('t-rest', () => perch.auto, v => perch.auto = v);
+addEventListener('keydown', (e) => { if ((e.key === 'p' || e.key === 'P') && e.target.tagName !== 'INPUT') perchBtn.click(); });
+const viewSel = document.getElementById('view'), povRow = document.getElementById('povRow');
+function setView(v) {
+  const was = viewMode; viewMode = v; viewSel.value = v;
+  following = v === 'follow'; controls.enabled = v !== 'pov';
+  povRow.style.display = v === 'pov' ? 'grid' : 'none';
+  controls.maxDistance = v === 'photo' ? 20000 : 400;
+  worldU.uNearCull.value = v === 'photo' ? 1 : v === 'pov' ? 0.5 : 0;
+  flowerScale = v === 'photo' ? 1 : 0.3; applyGrassCounts();
+  if (v === 'photo') { placePhotograph(); return; }
+  if (was === 'pov' && v !== 'pov') { applyLens(); flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); camera.up.set(0, 1, 0); controls.update(); }
+  if (v === 'pov') { povQuat = null; gz = null;
+    // Ride the fly at the back of the flock, so the others are ahead of you in view.
+    const c = flockCentre(new THREE.Vector3()), fv = flockVelocity(new THREE.Vector3()); let best = 1e9;
+    if (fv.lengthSq() > 1e-6) boids.forEach((b, i) => { const d = _dir.copy(b.pos).sub(c).dot(fv); if (b.state !== 2 && d < best) { best = d; povIdx = i; } }); }
+  if (v === 'follow') { dirS.cur = -1; }
+}
+viewSel.onchange = () => setView(viewSel.value);
+document.getElementById('nextFly').onclick = () => { povIdx = (povIdx + 1) % boids.length; povQuat = null; gz = null; };
+check('t-eye', () => compoundEye, v => compoundEye = v);
+addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (e.key === 'v' || e.key === 'V') setView(viewMode === 'pov' ? 'follow' : 'pov');
+  if ((e.key === 'n' || e.key === 'N') && viewMode === 'pov') { povIdx = (povIdx + 1) % boids.length; povQuat = null; gz = null; }
+  if ((e.key === 'e' || e.key === 'E') && viewMode === 'pov') { compoundEye = !compoundEye; document.getElementById('t-eye').checked = compoundEye; }
+});
+check('t-look', () => lookAhead, v => lookAhead = v);
+check('t-dof', () => lens.dof, v => lens.dof = v);
+check('t-rot', () => controls.autoRotate, v => controls.autoRotate = v);
+check('t-wire', () => false, v => flyMat.wireframe = v);
+const qsel = document.getElementById('quality');
+qsel.onchange = () => { qualityMode = qsel.value; applyTier(qualityMode === 'auto' ? startTier : +qualityMode, qualityMode === 'auto' ? 'restarted' : ''); };
+const camOffset = new THREE.Vector3();
+document.getElementById('reset').onclick = () => { if (viewMode === 'photo') { placePhotograph(); return; } flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); controls.update(); };
+
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let downAt = null;
+function pointTo(e, ms) { ndc.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera); plane.constant = -centre.y;
+  const p = ray.ray.intersectPlane(plane, new THREE.Vector3()); if (p) { mouse3D = p; mouseUntil = performance.now() + ms; } }
+renderer.domElement.addEventListener('pointerdown', e => downAt = { x: e.clientX, y: e.clientY });
+renderer.domElement.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse' && downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8) pointTo(e, 2500); downAt = null; });
+renderer.domElement.addEventListener('pointermove', e => { if (e.pointerType === 'mouse' && !downAt) pointTo(e, 1500); });
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); ensureRT(); });
+
+// ───────────────────────── Specimen view ─────────────────────────
+// The original viewer: the flies alone on a dark field, lit like a specimen (cool key, dim fill, blue rim), so you
+// can see the boids — each one a fruit fly — exactly as they are. Done with camera layers: flies and lights also
+// live on layer 2 and the camera renders only that layer, so nothing in the world has to be hidden or restored.
+var specimen = false, specSave = null;   // var: updateSun() may run before this line
+const rimLight = new THREE.DirectionalLight(0x88b4ff, 0.8); rimLight.position.set(-6, 2, -8); rimLight.visible = false; scene.add(rimLight);
+const SPEC_BG = new THREE.Color(0x0d121a);
+function setSpecimen(on) {
+  if (on === specimen) return; specimen = on;
+  [...lodMeshes, fanMesh, hemi, sunLight, rimLight].forEach(o => o && o.layers.enable(2));
+  if (on) {
+    specSave = { mask: camera.layers.mask, bg: scene.background, clouds: worldU.uClouds.value };
+    camera.layers.set(2); scene.background = SPEC_BG; rimLight.visible = true; specimenLights();
+    if (viewMode === 'photo') setView('orbit');
+    if (viewMode !== 'pov') {     // frame the whole flock, as the original viewer did
+      flockCentre(centre); let R = 0; for (const b of boids) R = Math.max(R, b.pos.distanceTo(centre));
+      const d = Math.min(Math.max(R * 1.6, 10 * L), 400); controls.target.copy(centre);
+      specSave.lens = [lens.fstop]; lens.fstop = 22; syncLensUI();          // deep focus: the whole cloud sharp
+      camera.position.copy(centre).add(_sv.set(0.35, 0.3, 1).normalize().multiplyScalar(d)); controls.update();
+      focusDist = focusGoal = d;
+    }
+  } else if (specSave) {
+    camera.layers.mask = specSave.mask; scene.background = specSave.bg; rimLight.visible = false; worldU.uClouds.value = specSave.clouds;
+    if (specSave.lens) { lens.fstop = specSave.lens[0]; syncLensUI(); }
+    updateSun();
+  }
+  captureProbe();
+}
+function specimenLights() {
+  hemi.color.set(0xdfeaff); hemi.groundColor.set(0x20242c); hemi.intensity = 1.0;
+  sunLight.color.set(0xffffff); sunLight.intensity = 3.0; scene.fog.density = 0; worldU.uClouds.value = 0;
+  renderer.toneMappingExposure = 1.25;
+}
+
+// ───────────────────────── Boot ─────────────────────────
+// ───────────────────────── Gaussian hero boid ─────────────────────────
+// The nearest fly in view is also drawn as a cloud of gaussian splats (the look from the
+// "Gaussian Boids" worldview): additive points sampled from the fly mesh, glowing up close and
+// fading out as the camera pulls back to the Bliss hill. Toggle with G.
+let gaussianHero = true, heroSplat = null;
+const _hm = new THREE.Matrix4(), _hq = new THREE.Quaternion();
+function buildHeroSplat() {
+  let src = lodMeshes[0].geometry;
+  for (const m of lodMeshes) if (m.geometry.attributes.position.count > src.attributes.position.count) src = m.geometry;
+  const sp = src.attributes.position, stride = Math.max(1, Math.floor(sp.count / 4200)), pos = [], seed = [];
+  for (let i = 0; i < sp.count; i += stride) { pos.push(sp.getX(i), sp.getY(i), sp.getZ(i)); seed.push(Math.random()); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('seed', new THREE.Float32BufferAttribute(seed, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uOpacity: { value: 0 }, uSize: { value: 2.4 }, uSpeed: { value: 0 },
+      uColorA: { value: new THREE.Color(0x4fd9e6) }, uColorB: { value: new THREE.Color(0xb7f07e) } },
+    vertexShader: `uniform float uTime, uSize; attribute float seed; varying float vSeed;
+      void main(){ vSeed = seed; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float s = uSize * (0.7 + 0.5 * sin(uTime * 7.0 + seed * 6.2831));
+        gl_PointSize = clamp(s / max(0.001, -mv.z), 1.0, 56.0); }`,
+    fragmentShader: `precision mediump float; uniform float uOpacity, uSpeed; uniform vec3 uColorA, uColorB; varying float vSeed;
+      void main(){ vec2 d = gl_PointCoord - 0.5; float a = exp(-dot(d, d) * 8.0);
+        vec3 c = mix(uColorA, uColorB, clamp(uSpeed * 0.16 + vSeed * 0.35, 0.0, 1.0));
+        gl_FragColor = vec4(c * a, a * uOpacity); }`,
+  });
+  heroSplat = new THREE.Points(g, mat);
+  heroSplat.frustumCulled = false; heroSplat.renderOrder = 12; heroSplat.matrixAutoUpdate = false;
+  scene.add(heroSplat);
+}
+function updateHeroSplat(dt) {
+  if (!gaussianHero) { if (heroSplat) heroSplat.visible = false; return; }
+  if (!heroSplat) { if (!lodMeshes.length) return; try { buildHeroSplat(); } catch (e) { gaussianHero = false; console.warn('hero splat off:', e); return; } }
+  const u = heroSplat.material.uniforms, idx = order.length ? order[0] : -1, px = idx >= 0 ? boids[idx].px : 0;
+  const target = (viewMode !== 'pov' && idx >= 0) ? THREE.MathUtils.smoothstep(px, 24, 85) : 0;
+  u.uOpacity.value += (target - u.uOpacity.value) * (1 - Math.exp(-dt * 6));
+  if (u.uOpacity.value < 0.01 || idx < 0) { heroSplat.visible = false; return; }
+  heroSplat.visible = true;
+  const b = boids[idx];
+  _hm.compose(b.pos, _hq.copy(b.quat).multiply(Q_UP), flyScale(b));
+  heroSplat.matrix.copy(_hm); heroSplat.matrixWorld.copy(_hm);
+  u.uTime.value = simTime; u.uSpeed.value = b.vel ? b.vel.length() : 0;
+}
+addEventListener('keydown', (e) => { if ((e.key === 'g' || e.key === 'G') && e.target.tagName !== 'INPUT' && e.target.tagName !== 'SELECT') gaussianHero = !gaussianHero; });
+
+// ───────────────────────── Boot ─────────────────────────
+applyPreset('bliss'); applyLens();
+const barfill = document.getElementById('barfill');
+fetchWithProgress(ASSET, p => barfill.style.width = (p * 100).toFixed(0) + '%').then((buf) => {
+  const gv = new DataView(buf), jsonLen = gv.getUint32(12, true), binOff = 20 + jsonLen + 8, binLen = gv.getUint32(20 + jsonLen, true);
+  buildFromBin(buf.slice(binOff, binOff + binLen));
+  buildSlots(); buildWingFans();
+  probeUsers.push(flyMat, groundMat, nearField.material, farField.material, stalkMat, vineyard.userData.leaves.material);
+  setCount(params.count);
+  flockCentre(centre);
+  camOffset.set(3, 0.4, 10);
+  controls.target.copy(centre); camera.position.copy(centre).add(camOffset); focusDist = focusGoal = camOffset.length();
+  controls.minDistance = 1.5; controls.maxDistance = 400;
+  applyTier(startTier, '');
+  qsel.value = 'auto';
+  bakeClouds(true);
+  setView('photo');
+  captureProbe();
+  const el = document.getElementById('loader'); el.style.opacity = '0'; setTimeout(() => el.remove(), 600);
+  window.__ready = true;
+  requestAnimationFrame(loop);
+}).catch(err => { document.querySelector('#loader .box').innerHTML = 'Could not load the flies.<br><small>' + err + '</small>'; console.error(err); });
+
+let last = performance.now(), acc = 0;
+function loop(now) {
+  if (window.__paused) return;
+  requestAnimationFrame(loop);
+  const raw = (now - last) / 1000; last = now; acc += raw;
+  if (acc < (1 / params.performance.fpsLimit) * 0.92) return;
+  const dt = Math.min(acc, 0.05); acc = 0;
+  fpsEMA += (1 / Math.max(dt, 1e-3) - fpsEMA) * 0.08;
+  update(dt); governor(now); stats(now);
+}
+window.__tick = (dt) => { update(dt); stats(performance.now() + 1e6); };
+window.__dbg = { setSpecimen, setCount, setBlur: v => wingBlur = v, flyMat, fanMat, stalkMat, scene, captureProbe, setPond: v => { worldU.uPond.value = v ? 1 : 0; updatePond(); }, _cs: () => { const b = new Uint8Array(256*256*4); renderer.readRenderTargetPixels(cloudRT, 0, 0, 256, 256, b); let mn=255,mx=0; for (let i=0;i<b.length;i+=4){mn=Math.min(mn,b[i]);mx=Math.max(mx,b[i]);} const w=worldU.uCloudWin.value; const at=(x,z)=>{const u=Math.floor(((x-w.x)/w.z+0.5)*256), v=Math.floor(((z-w.y)/w.z+0.5)*256); return b[(v*256+u)*4];}; return {mn,mx,band:at(-1650,-3050),top:at(-2000,-4200),fore:at(-1900,-1250),win:[w.x,w.y,w.z], aut: worldU.uAutumn.value, oc: worldU.uOvercast.value}; }, setSun: (e, a) => { env.sunElev = e; env.sunAz = a; updateSun(); bakeClouds(true); }, applyPreset: (n) => { applyPreset(n); document.getElementById('preset').value = n; bakeClouds(true); if (viewMode === 'photo') placePhotograph(); }, placePhotograph, bake: () => bakeClouds(true), dirS, nextShot: () => nextShot(false), perch: v => requestPerching(v), slots: () => slots, setView: v => setView(v), setEye: v => compoundEye = v, boids, camera, controls, setFollow: v => following = v, applyTier, env, lens, updateSun, get tier() { return tier; } };
+</script>
+</body>
+</html>
