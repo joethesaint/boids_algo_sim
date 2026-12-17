@@ -8,6 +8,7 @@
     const worldUrl = new URL('hollowmere/prototype.html', location.href);
     bliss?.addEventListener('click', () => { location.href = new URL('bliss/', location.href).href; });
     cloudreach?.addEventListener('click', () => { location.href = new URL('cloudreach/', location.href).href; });
+    document.getElementById('enter-bliss-alive')?.addEventListener('click', () => { location.href = new URL('bliss-alive/', location.href).href; });
     const origin = worldUrl.origin;
     function leave() {
         if (!cover) return;

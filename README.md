@@ -8,6 +8,8 @@ Cloudreach: https://joethesaint.github.io/boids_algo_sim/cloudreach/
 
 Bliss: https://joethesaint.github.io/boids_algo_sim/bliss/
 
+Bliss, alive: https://joethesaint.github.io/boids_algo_sim/bliss-alive/ — the XP Bliss hill (then and now) with up to 1,000 GPU-skinned fruit flies flocking and perching on grass; a Specimen switch shows the flies alone in the dark.
+
 The root demo preserves the original boids laboratory. **Enter Universe** opens Hollowmere, **Bliss** opens the flamingo landscape, and **Cloudreach** opens a separate atmospheric cloud world. The return action and Android back gesture restore the laboratory.
 
 > Built to explore three questions: *How does complex group behaviour emerge from simple rules? What are the real performance limits of WebGL on mobile? And how do you design a UI that lives on top of a live 3D canvas without fighting it?*
