@@ -14,7 +14,7 @@
   .title h1 { font-size: 15px; font-weight: 650; letter-spacing: .2px; }
   .title p  { font-size: 12px; color: #e9eef4cc; margin-top: 3px; font-style: italic; }
   .title small { display:block; font-size: 11px; color:#dfe6efaa; margin-top:6px; }
-  #stats { left: 20px; bottom: 16px; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8eef5dd; }
+  #stats { left: 20px; bottom: 16px; max-width: max(260px, calc(50% - 270px)); font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: #e8eef5dd; }
   #stats b { color: var(--acc); font-weight: 600; }
   .hint { bottom: 16px; left: 50%; transform: translateX(-50%); font-size: 11px; color: #f1f5f9bb; white-space: nowrap; }
 
@@ -52,7 +52,7 @@
   <small>TuragaLab/flybody meshes (Apache-2.0) · steering and perching from this repo's boids</small>
 </div>
 <div class="hud" id="stats"></div>
-<div class="hud hint">drag to orbit · V: fly's-eye view · N: next fly · E: compound eye · P: perch · G: gaussian boid</div>
+<div class="hud hint">1–6: camera · drag to orbit · V: fly's-eye view · N: next fly · E: compound eye · P: perch · G: gaussian boid</div>
 
 <div id="panel">
   <h3>Flock</h3>
@@ -98,8 +98,8 @@
   <h3>Camera</h3>
   <div class="row"><label for="focal">Focal length</label><output id="focal-v"></output><input type="range" id="focal" min="14" max="135" step="1"></div>
   <div class="row"><label for="fstop">Aperture</label><output id="fstop-v"></output><input type="range" id="fstop" min="1.4" max="22" step="0.1"></div>
-  <div class="row"><label for="view">View</label><output></output>
-    <select id="view" style="grid-column:1/-1"><option value="photo">The photograph — signature view</option><option value="follow">Follow the flock — film director</option><option value="pov">Through a fly's eyes</option><option value="free">Free orbit</option></select></div>
+  <div class="row"><label for="view">Camera</label><output></output>
+    <select id="view" style="grid-column:1/-1"><option value="follow">1 · Director (auto)</option><option value="track">2 · Tracking shot</option><option value="pov">3 · Mounted — through a fly's eyes</option><option value="pan">4 · Pan &amp; tilt from the grass</option><option value="free">5 · Orbit</option><option value="photo">6 · The photograph — signature view</option></select></div>
   <div class="grid2" id="povRow" style="display:none">
     <button class="btn" id="nextFly" style="margin-top:0">Next fly ›</button>
     <label class="tog"><input type="checkbox" id="t-eye"> Compound eye</label>
@@ -160,15 +160,34 @@ function detectMobile() {
   const narrow = Math.min(innerWidth, innerHeight) <= 820;
   return /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (coarse && narrow);
 }
-function gpuName() {
-  try { const gl = document.createElement('canvas').getContext('webgl2'); const e = gl.getExtension('WEBGL_debug_renderer_info');
-    return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER); } catch { return ''; }
+function gpuInfo() {
+  try { const c = document.createElement('canvas'), gl = c.getContext('webgl2'); const e = gl.getExtension('WEBGL_debug_renderer_info');
+    const r = { name: e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER), maxTex: gl.getParameter(gl.MAX_TEXTURE_SIZE) };
+    gl.getExtension('WEBGL_lose_context')?.loseContext(); return r; } catch { return { name: '', maxTex: 0 }; }   // 0 = unknown
 }
+// ───────────────────────── Device optimiser: the starting tier from real signals ─────────────────────────
+// GPU name and max texture size, device memory, core count, screen density, phone/desktop, and the user's own
+// save-data and reduced-motion settings. A 1 s warm-up probe after boot then checks the guess against real frame
+// times, and the governor keeps adjusting (resolution first, then fly count and splat distance, then the tier).
 const isMobile = detectMobile();
-const cores = navigator.hardwareConcurrency || 4, mem = navigator.deviceMemory || 4, gpu = gpuName();
+const cores = navigator.hardwareConcurrency || 4, memKnown = !!navigator.deviceMemory, mem = navigator.deviceMemory || 4, gpuI = gpuInfo(), gpu = gpuI.name;   // Safari/Firefox don't report memory
+const saveData = !!(navigator.connection && navigator.connection.saveData);
+const rmQuery = matchMedia('(prefers-reduced-motion: reduce)');
+let reducedMotion = rmQuery.matches;
+rmQuery.addEventListener?.('change', (e) => { reducedMotion = e.matches; });
 const weakGpu = /Mali-[4T]|Mali-G[0-5]\d\b|Adreno \(TM\) [3-5]\d\d|PowerVR|SwiftShader|llvmpipe|Intel\(R\) HD Graphics [2-5]/i.test(gpu);
-let startTier = !isMobile ? 3 : (mem >= 6 && cores >= 8 && !weakGpu ? 2 : 1);
-if (weakGpu || mem <= 2 || cores <= 2) startTier = Math.min(startTier, isMobile ? 0 : 1);
+const strongGpu = /RTX|Radeon RX|Apple M\d|Apple GPU|Adreno \(TM\) [7-9]\d\d|Mali-G7[1-9]|Mali-G[7-9]\d\d|Immortalis/i.test(gpu);
+const tierWhy = [];
+let startTier = !isMobile ? 3 : ((memKnown ? mem >= 6 : true) && cores >= 8 && !weakGpu ? 2 : 1), startRes = 0;
+tierWhy.push(`${isMobile ? 'phone/tablet' : 'desktop'}, ${cores} cores, ${memKnown ? mem + ' GB' : 'memory unknown'}`);
+if (weakGpu) { startTier = Math.min(startTier, isMobile ? 0 : 1); tierWhy.push('modest GPU'); }
+else if (strongGpu && isMobile && (!memKnown || mem >= 6)) { startTier = Math.max(startTier, 2); tierWhy.push('strong GPU'); }
+if ((memKnown && mem <= 2) || cores <= 2) { startTier = Math.min(startTier, isMobile ? 0 : 1); tierWhy.push('low memory/cores'); }
+if (gpuI.maxTex && gpuI.maxTex < 8192) { startTier = Math.min(startTier, gpuI.maxTex < 4096 ? 0 : 1); tierWhy.push(`max texture ${gpuI.maxTex}`); }
+if (isMobile && devicePixelRatio >= 3 && startTier >= 2) { startRes = 1; tierWhy.push(`${devicePixelRatio}× screen: start at 85% resolution`); }
+if (saveData) { startTier = Math.min(startTier, 1); tierWhy.push('data saver on'); }
+if (reducedMotion) tierWhy.push('reduced motion');
+if (window.__forceTier != null) { startTier = window.__forceTier; tierWhy.push('forced'); }
 const tierCeiling = isMobile ? Math.min(2, startTier + 1) : 3;
 
 // ───────────────────────── Height fog (patched into every built-in material) ─────────────────────────
@@ -301,9 +320,10 @@ const GUST_N = 64, gustData = new Uint8Array(GUST_N * GUST_N);
 }
 const gustTex = new THREE.DataTexture(gustData, GUST_N, GUST_N, THREE.RedFormat, THREE.UnsignedByteType);
 gustTex.wrapS = gustTex.wrapT = THREE.RepeatWrapping; gustTex.magFilter = gustTex.minFilter = THREE.LinearFilter; gustTex.generateMipmaps = false; gustTex.needsUpdate = true;
+function gAt(i, j) { return gustData[((j & 63) << 6) | (i & 63)] / 255; }
 function G(x, y) { // CPU twin of the shader's G(): same bytes, same bilinear filtering (texel centres at +0.5)
-  x -= .5; y -= .5; const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, at = (i, j) => gustData[((j & 63) << 6) | (i & 63)] / 255;
-  return (at(xi, yi) * (1 - fx) + at(xi + 1, yi) * fx) * (1 - fy) + (at(xi, yi + 1) * (1 - fx) + at(xi + 1, yi + 1) * fx) * fy;
+  x -= .5; y -= .5; const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi;
+  return (gAt(xi, yi) * (1 - fx) + gAt(xi + 1, yi) * fx) * (1 - fy) + (gAt(xi, yi + 1) * (1 - fx) + gAt(xi + 1, yi + 1) * fx) * fy;
 }
 function gustAt(x, z, t, wd) {
   return G(x * 0.018 - wd.x * t * 0.9, z * 0.018 - wd.y * t * 0.9) * 0.6 + G(x * 0.07 - wd.x * t * 2.3, z * 0.07 - wd.y * t * 2.3) * 0.2 + G(x * 0.0035 - wd.x * t * 0.25, z * 0.0035 - wd.y * t * 0.25) * 0.2;
@@ -315,12 +335,12 @@ const worldU = { uHill: { value: 1 }, uShape: { value: 0 }, uAutumn: { value: 0 
 // The shader adds a small fbm roll (±60 cm, zero within 6 m of the flock) that the CPU twin doesn't compute; any
 // camera clamp uses groundClear() so the eye can never sink into a roll the CPU can't see.
 function groundClear(x, z) { const lp = Math.hypot(x, z), k = Math.min(1, Math.max(0, (lp - 600) / 1900)); return terrainH(x, z) + 62 * k * k * (3 - 2 * k); }
+function gBump(x, z, cx, cz, sx, sz) { const a = (x - cx) / sx, b = (z - cz) / sz; return Math.exp(-(a * a + b * b)); }
 function terrainH(x, z) { // JS twin of terrainH (without the small fbm roll) — used to place trees
   const S0 = worldU.uShape.value, dx = (x + 2000) / (x < -2000 ? 2300 : 4000 + 1000 * S0), dz = (z + 4200) / (1500 + 1000 * S0), ex = (x - 4200) / 3800, ez = (z + 7600) / 1600;
   let bl = 0; const S = worldU.uShape.value;
-  if (S > 0) { const g = (cx, cz, sx, sz) => { const a = (x - cx) / sx, b = (z - cz) / sz; return Math.exp(-(a * a + b * b)); };
-    const lp = Math.hypot(x, z), k = Math.min(1, Math.max(0, (lp - 700) / 1200)), kk = k * k * (3 - 2 * k);
-    bl = S * ((240 * g(-1200, -2600, 4200, 2200) + 230 * g(2100, 900, 2300, 1500) - 70 * g(-900, 300, 2600, 520)) * kk); }
+  if (S > 0) { const lp = Math.hypot(x, z), k = Math.min(1, Math.max(0, (lp - 700) / 1200)), kk = k * k * (3 - 2 * k);
+    if (kk > 0) bl = S * ((240 * gBump(x, z, -1200, -2600, 4200, 2200) + 230 * gBump(x, z, 2100, 900, 2300, 1500) - 70 * gBump(x, z, -900, 300, 2600, 520)) * kk); }
   return worldU.uHill.value * ((900 - 160 * S0) * Math.exp(-(dx * dx + dz * dz)) + 520 * Math.exp(-(ex * ex + ez * ez)) + bl);
 }
 
@@ -1176,16 +1196,98 @@ function buildFromBin(buf) {
     const m = new THREE.InstancedMesh(g, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, envMapIntensity: 0.6 }), MAX_FLIES);
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); m.frustumCulled = false; m.count = 0; m.userData.tris = idx.length / 3; m.userData.speck = true;
     scene.add(m); lodMeshes.push(m); speckMat = m.material; probeUsers.push(speckMat);
+    { let r = 0, gg = 0, bb = 0; const nC = col.length / 3; for (let i = 0; i < col.length; i += 3) { r += col[i]; gg += col[i + 1]; bb += col[i + 2]; }
+      splatBase.setRGB(r / nC, gg / nC, bb / nC); }
   }
 }
 let speckMat = null;
+
+// ───────────────────────── Far-field swarm: instanced gaussian splats ─────────────────────────
+// Most of a 1,000-fly cloud is a few pixels tall. Past the tier's switch size those flies are drawn as one instanced
+// quad each (2 triangles instead of ~200): a soft gaussian ellipse, exp(-r²·k), stretched along the fly's heading
+// as it projects on screen, with the same subject-scale cheat as the meshes (drawn up to 2.5× so a fly reads as
+// ~10 px) and a floor of ~1.5 px. Normal (not additive) alpha blending with a depth test, so splats are hidden by
+// grass and hills and darken the sky instead of glowing on it; the scene's height fog is applied per splat.
+// Per instance: position + size, heading + opacity, colour — a generic swarm material (flies now, birds later).
+const SPLAT_PX = [12, 9, 6, 4];          // per tier: flies smaller than this many px (true size) become splats
+let splatBias = 1;                       // the device optimiser raises this (more splats) before dropping a tier
+const splatGeo = new THREE.InstancedBufferGeometry();
+splatGeo.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3));
+splatGeo.setIndex([0, 1, 2, 0, 2, 3]);
+const splatPos = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES * 4), 4).setUsage(THREE.DynamicDrawUsage);
+const splatHead = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES * 4), 4).setUsage(THREE.DynamicDrawUsage);
+const splatCol = new THREE.InstancedBufferAttribute(new Float32Array(MAX_FLIES * 3), 3).setUsage(THREE.DynamicDrawUsage);
+splatGeo.setAttribute('iPos', splatPos); splatGeo.setAttribute('iHead', splatHead); splatGeo.setAttribute('iCol', splatCol);
+splatGeo.instanceCount = 0;
+const splatMat = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, depthTest: true, fog: true, blending: THREE.NormalBlending,
+  uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uFpx: { value: 500 }, uMinPx: { value: 1.5 }, uLight: { value: new THREE.Color(1, 1, 1) }, uEye: { value: new THREE.Color(0.42, 0.05, 0.04) } }]),
+  vertexShader: /* glsl */`
+    uniform float uFpx, uMinPx; uniform vec3 uLight;
+    attribute vec4 iPos, iHead; attribute vec3 iCol;
+    varying vec2 vQ; varying vec3 vCol; varying float vA;
+    #include <fog_pars_vertex>
+    void main() {
+      vec3 transformed = iPos.xyz;
+      vec4 mvPosition = viewMatrix * vec4(transformed, 1.0);
+      float z = max(-mvPosition.z, 1e-3);
+      // On-screen axis: the heading projected into view space (a fly seen nose-on is round).
+      vec3 hv = mat3(viewMatrix) * iHead.xyz; float hl = length(hv.xy);
+      vec2 ax = hl > 1e-4 ? hv.xy / hl : vec2(1.0, 0.0);
+      float lenW = abs(iPos.w), px = lenW * uFpx / z;                   // true length in px
+      float k = 1.0;                                                   // true size (no subject-scale cheat)
+      float drawn = max(px * k, uMinPx), sc = drawn / max(px, 1e-4);    // final length in px → world scale factor
+      float along = mix(0.55, 1.0, clamp(hl / max(length(hv), 1e-4), 0.0, 1.0));   // foreshortened when nose-on
+      vec2 o = ax * position.x * 0.75 * lenW * along * sc + vec2(-ax.y, ax.x) * position.y * 0.42 * lenW * sc;   // gaussian core ≈ body length
+      mvPosition.xy += o;
+      vQ = position.xy; vCol = iCol * uLight;
+      vA = iHead.w * clamp(px * k / uMinPx, 0.35, 1.0);                 // sub-pixel splats fade rather than grow
+      gl_Position = projectionMatrix * mvPosition;
+      #include <fog_vertex>
+    }`,
+  fragmentShader: /* glsl */`
+    uniform vec3 uLight, uEye;
+    varying vec2 vQ; varying vec3 vCol; varying float vA;
+    #include <fog_pars_fragment>
+    void main() {
+      float r2 = dot(vQ, vQ); if (r2 > 1.0) discard;
+      float a = min(1.0, 1.6 * exp(-r2 * 3.0)) * vA;                     // gaussian falloff with an opaque core
+      vec3 c = vCol * 0.38;                                              // body
+      c = mix(c, vec3(0.92, 0.9, 0.86) * uLight * 1.6, (1.0 - smoothstep(-0.15, 0.25, vQ.x)) * (1.0 - smoothstep(0.2, 0.7, abs(vQ.y))) * 0.5);   // folded/blurred wings: a pale sheen behind
+      c = mix(c, uEye * uLight, smoothstep(0.3, 0.7, vQ.x) * 0.85);     // red compound eyes at the front
+      gl_FragColor = vec4(c, a);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      #include <fog_fragment>
+    }`,
+});
+const splatMesh = new THREE.Mesh(splatGeo, splatMat);
+splatMesh.frustumCulled = false; splatMesh.renderOrder = 2; splatMesh.layers.enable(2);
+scene.add(splatMesh);
+const splatBase = new THREE.Color(0.32, 0.22, 0.14);   // replaced by the fly's own mean body colour once it loads
+function splatSize() { return L; }
+// Called once per frame from update() with the ids of the flies to splat.
+function writeSplats(ids, n) {
+  const P = splatPos.array, H = splatHead.array, C = splatCol.array, s = splatSize();
+  for (let k = 0; k < n; k++) { const b = boids[ids[k]], o4 = k * 4, o3 = k * 3;
+    P[o4] = b.pos.x; P[o4 + 1] = b.pos.y; P[o4 + 2] = b.pos.z; P[o4 + 3] = (b.state === 2 || viewMode === 'photo') ? -s : s;   // negative: true size (no subject-scale cheat)
+    if (b.state === 2) { _sv.set(1, 0, 0).applyQuaternion(b.quat); H[o4] = _sv.x; H[o4 + 1] = _sv.y; H[o4 + 2] = _sv.z; }
+    else { H[o4] = b.vel.x; H[o4 + 1] = b.vel.y; H[o4 + 2] = b.vel.z; }
+    H[o4 + 3] = 0.92;
+    const j = b.tint || 1; C[o3] = splatBase.r * j; C[o3 + 1] = splatBase.g * j; C[o3 + 2] = splatBase.b * j; }
+  splatGeo.instanceCount = n;
+  splatPos.clearUpdateRanges(); splatPos.addUpdateRange(0, n * 4); splatPos.needsUpdate = true;
+  splatHead.clearUpdateRanges(); splatHead.addUpdateRange(0, n * 4); splatHead.needsUpdate = true;
+  splatCol.clearUpdateRanges(); splatCol.addUpdateRange(0, n * 3); splatCol.needsUpdate = true;
+}
 
 const LEG_AMP = [[0.45, 0.30], [0, 0.45], [0, 0.55], [0, 0.25], [0, 0.12], [0, 0.08], [0, 0.06], [0, 0.05]];
 const Z = new THREE.Vector3(0, 0, 1), X = new THREE.Vector3(1, 0, 0);
 const qA = new THREE.Quaternion(), qB = new THREE.Quaternion(), mLocal = new THREE.Matrix4(), vT = new THREE.Vector3();
 const boneMats = Array.from({ length: 64 }, () => new THREE.Matrix4());
 let flapping = true, wiggling = true;
-function newRigState() { return { phase: Math.random() * 6.283, hz: 5.5 + Math.random() * 1.5, fold: 0, foldTgt: 0, blur: false, joints: rig.map(() => ({ cur: [0, 0], tgt: [0, 0], timer: Math.random() })) }; }
+function newRigState() { return { phase: Math.random() * 6.283, hz: 5.5 + Math.random() * 1.5, fold: 0, foldTgt: 0, blur: false, joints: rig.map(() => ({ cur: dbl2(), tgt: dbl2(), timer: Math.random() })) }; }
+function dbl2() { const a = [0.5, 0.5]; a[0] = a[1] = 0; return a; }   // born as a double array: no element-kind change (and reallocation) later
 function advanceRig(st, dt) { if (flapping) st.phase += dt * 6.2832 * st.hz; st.fold += (st.foldTgt - st.fold) * (1 - Math.exp(-dt * 5)); }
 // Baked atlas poses: static rig states written once per frame (dt = 0, so no wiggle or phase advance).
 const bakedRig = () => { const st = newRigState(); st.joints.forEach(j => { j.timer = 1e9; }); return st; };
@@ -1266,15 +1368,26 @@ function buildWingFans() {
 
 // ───────────────────────── Boids (port of boids_algo_sim) ─────────────────────────
 class SpatialHashGrid {
-  constructor(cellSize) { this.cellSize = cellSize; this.cells = new Map(); this._results = []; }
-  _key(x, y, z) { return (x * 73856093) ^ (y * 19349663) ^ (z * 83492791); }
-  clear() { this.cells.clear(); }
-  add(o) { const s = this.cellSize, h = this._key(Math.floor(o.pos.x / s), Math.floor(o.pos.y / s), Math.floor(o.pos.z / s)); let c = this.cells.get(h); if (!c) this.cells.set(h, c = []); c.push(o); }
+  // Allocation-free: cells are reused between steps (reset by count, never by length = 0, which frees the backing
+  // store), keys stay in V8's small-integer range, and getNearby() fills a shared buffer and returns a count.
+  constructor(cellSize) { this.cellSize = cellSize; this.cells = new Map(); this.used = []; this.nUsed = 0; this.res = new Array(2048).fill(null); this.step = 0;
+    this._sweep = (c, k, m) => { if (c.stamp < this.step - 60) m.delete(k); }; }
+  _key(x, y, z) { return ((x * 73856093) ^ (y * 19349663) ^ (z * 83492791)) & 0x3fffffff; }
+  clear() { for (let i = 0; i < this.nUsed; i++) this.used[i].n = 0; this.nUsed = 0;
+    if (++this.step % 120 === 0) this.cells.forEach(this._sweep);                // every ~2 s, forget cells the flock has left
+    if (this.cells.size > 4096) this.cells.clear(); }
+  add(o) { const s = this.cellSize, h = this._key(Math.floor(o.pos.x / s), Math.floor(o.pos.y / s), Math.floor(o.pos.z / s));
+    let c = this.cells.get(h); if (!c) this.cells.set(h, c = { n: 0, items: [], stamp: 0 });
+    c.stamp = this.step;
+    if (c.n === 0) this.used[this.nUsed++] = c;
+    c.items[c.n++] = o; }
   getNearby(v, r) {
-    const s = this.cellSize, n = Math.ceil(r / s), cx = Math.floor(v.x / s), cy = Math.floor(v.y / s), cz = Math.floor(v.z / s);
-    this._results.length = 0;
-    for (let x = cx - n; x <= cx + n; x++) for (let y = cy - n; y <= cy + n; y++) for (let z = cz - n; z <= cz + n; z++) { const c = this.cells.get(this._key(x, y, z)); if (c) for (const o of c) this._results.push(o); }
-    return this._results;
+    const s = this.cellSize, n = Math.ceil(r / s), cx = Math.floor(v.x / s), cy = Math.floor(v.y / s), cz = Math.floor(v.z / s), res = this.res;
+    let k = 0;
+    for (let x = cx - n; x <= cx + n; x++) for (let y = cy - n; y <= cy + n; y++) for (let z = cz - n; z <= cz + n; z++) {
+      const c = this.cells.get(this._key(x, y, z)); if (!c) continue;
+      for (let j = 0; j < c.n; j++) { if (k === res.length) res.length = k * 2; res[k++] = c.items[j]; } }
+    return k;
   }
 }
 // Units: fly body lengths (L) and seconds. Flies cruise in the upper half of the grass.
@@ -1289,7 +1402,7 @@ const params = {
 };
 // A thousand flies where the device can take it; fewer on phones. The flight area grows with the cube root of the
 // count so density (and so neighbour cost and the look of the cloud) stays about the same.
-params.count = [150, 300, 600, 1000][startTier];
+params.count = Math.round([150, 300, 600, 1000][startTier] * (saveData ? 0.5 : 1));
 params.bounds = Math.min(150, 5 * Math.round(45 * Math.cbrt(params.count / 16) / 5));
 const boids = [], grid = new SpatialHashGrid(1);
 const _s = new THREE.Vector3(), _a = new THREE.Vector3(), _c = new THREE.Vector3(), _t = new THREE.Vector3(), _acc = new THREE.Vector3();
@@ -1301,35 +1414,40 @@ function spawnBoid(near) {
   const a = Math.random() * Math.PI * 2, r = (2 + Math.sqrt(Math.random()) * Math.max(6, params.bounds * 0.55)) * L, [c0, c1] = cruiseBand();
   const b = { pos: new THREE.Vector3(Math.cos(a) * r, (c0 + Math.random() * (c1 - c0)) * L, Math.sin(a) * r),
     vel: new THREE.Vector3(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(4 * L), acc: new THREE.Vector3(), wander: new THREE.Vector3(),
-    speedJitter: 0.9 + Math.random() * 0.2, maxSpeed: 0, minSpeed: 0, maxForce: 0, cruiseR: Math.random(), roll: 0, yaw: undefined,
-    quat: new THREE.Quaternion(), accS: new THREE.Vector3(), rig: newRigState(), state: 0, slot: -1, releaseAt: 0, restTimer: 4 + Math.random() * 16, restLeft: 0, perchYaw: 0 };
+    speedJitter: 0.9 + Math.random() * 0.2, maxSpeed: 0, minSpeed: 0, maxForce: 0, cruiseR: Math.random(), roll: 0.5, yaw: 0.5, px: 0.5, row: -1, splat: false, tint: 1.5, _g0: 0.5,
+    quat: new THREE.Quaternion(), accS: new THREE.Vector3(), rig: newRigState(), state: 0, slot: -1, releaseAt: 0, restTimer: 4 + Math.random() * 16, restLeft: 0, perchYaw: 0.5 };
+  b.roll = 0; b.yaw = 0; b.px = 0; b._g0 = 0;     // (initialised as doubles above so V8 keeps these fields unboxed)
   if (near) { b.pos.x += near.x; b.pos.z += near.z; }
+  b.pos.y += terrainH(b.pos.x, b.pos.z);                  // heights are above the local ground (the Bliss hill lifts it)
+  b._sp = b.pos.clone(); b._pp = b.pos.clone();
+  b.tint = 0.82 + Math.random() * 0.36;                   // per-fly shade for the far-field splats          // fixed-step sim: simulated / previous-step positions
   b.quat.setFromEuler(new THREE.Euler(0, Math.atan2(-b.vel.z, b.vel.x), 0, 'YZX'));
   boids.push(b);
 }
-// A fly is ~3 mm: from a few metres it is 2–3 px and reads as a speck. Flying flies are drawn no smaller than ~10 px
-// (up to 2.5× scale), like a film's subject-scale cheat; perched flies stay true size so they sit on their stalks.
-const _fs = new THREE.Vector3();
-function flyScale(b) { if (b.state === 2 || viewMode === 'photo') return _fs.set(1, 1, 1);
-  const fpx = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2)), px = (L * fpx) / Math.max(1e-4, camera.position.distanceTo(b.pos)); const k = Math.min(2.5, Math.max(1, 10 / Math.max(px, 1e-3))); return _fs.set(k, k, k); }
+// A fly is ~3 mm, drawn at its true size next to 60–300 mm grass (no subject-scale cheat): from a few metres it is a
+// dot, and the far field is drawn as small gaussian splats with a ~1.5 px floor (see writeSplats).
+const _fs = new THREE.Vector3(1, 1, 1);
+function flyScale(b) { return _fs.set(1, 1, 1); }
 function flockCentre(out = new THREE.Vector3()) { out.set(0, 0, 0); if (!boids.length) return out; for (const b of boids) out.add(b.pos); return out.divideScalar(boids.length); }
 function flockVelocity(out) { out.set(0, 0, 0); for (const b of boids) out.add(b.vel); return boids.length ? out.divideScalar(boids.length) : out; }
 function setCount(n) { n = Math.max(1, Math.min(MAX_FLIES, n | 0)); const c = flockCentre(); while (boids.length < n) spawnBoid(boids.length ? c : null);
   for (let i = n; i < boids.length; i++) if (boids[i].slot >= 0) slots[boids[i].slot].taken = -1; boids.length = n; }
 
+const clamp01 = (x) => x < 0 ? 0 : x > 1 ? 1 : x;
+function ramp(p, lo, hi, m) { return clamp01((lo - p) / m) - clamp01((p - hi) / m); }   // soft wall push
 function stepBoids(dt) {
   const sepR = params.perception.separation * L, flockR = params.perception.flock * L, bounds = params.bounds * L;
-  const yMin = 3 * L, yMax = env.grassH * MM * 2.2, [c0, c1] = cruiseBand();
+  const yMin = 3 * L, yMax = env.grassH * MM * 2.2, c0 = env.grassH * MM * 1.25 / L, c1 = env.grassH * MM * 1.75 / L;   // = cruiseBand()
   grid.cellSize = flockR; grid.clear();
   for (const b of boids) { b.maxSpeed = params.speed.max * L * b.speedJitter; b.minSpeed = Math.min(params.speed.min, params.speed.max * .6) * L; b.maxForce = 1.0 * b.maxSpeed; if (!b.state) grid.add(b); }
   const mouseOn = params.features.followMouse && mouse3D && performance.now() < mouseUntil;
   for (const b of boids) {
     if (b.state) continue;
     _s.set(0, 0, 0); _a.set(0, 0, 0); _c.set(0, 0, 0); let sC = 0, fC = 0;
-    const near = grid.getNearby(b.pos, flockR);
+    const nNear = grid.getNearby(b.pos, flockR), near = grid.res;
     // Topological cap: each fly reacts to at most 16 flockmates (starlings track ~7: Ballerini et al. 2008), so a
     // dense 1000-fly cloud costs O(N·16), not O(N·k) with k growing with density.
-    for (let i = 0, seen = 0; i < near.length && seen < 16; i++) { const o = near[i]; if (o === b) continue; const d = b.pos.distanceTo(o.pos); if (d < flockR) seen++;
+    for (let i = 0, seen = 0; i < nNear && seen < 16; i++) { const o = near[i]; if (o === b) continue; const d = b.pos.distanceTo(o.pos); if (d < flockR) seen++;
       if (d < sepR && d > 0) { const k = 1 - d / sepR; _s.add(_t.subVectors(b.pos, o.pos).multiplyScalar(k * k / d)); sC++; }   // overlap-weighted, no bang-bang
       if (d < flockR) { _a.add(o.vel); _c.add(o.pos); fC++; } }
     _acc.set(0, 0, 0);
@@ -1339,14 +1457,15 @@ function stepBoids(dt) {
       _acc.add(_t.subVectors(mouse3D, b.pos).normalize().multiplyScalar(b.maxSpeed * 2.5).sub(b.vel).clampLength(0, b.maxForce * 3).multiplyScalar(1.5));
     b.wander.add(_t.set(Math.random() - .5, (Math.random() - .5) * .5, Math.random() - .5).multiplyScalar(dt * 6)).clampLength(0, 1);
     _acc.addScaledVector(b.wander, b.maxForce * 0.9);
-    if (params.features.layering) _acc.y += ((c0 + b.cruiseR * (c1 - c0)) * L - b.pos.y) * 0.5;
+    const gy = terrainH(b.pos.x, b.pos.z), hy = b.pos.y - gy;   // height above the local ground
+    if (params.features.layering) _acc.y += ((c0 + b.cruiseR * (c1 - c0)) * L - hy) * 0.5;
     if (!params.features.wrapSpace) {
       // Soft walls: the push ramps up over a 6 L margin instead of switching on at the boundary.
-      const m = 6 * L, cl = THREE.MathUtils.clamp, ramp = (p, lo, hi) => cl((lo - p) / m, 0, 1) - cl((p - hi) / m, 0, 1);
-      _acc.x += ramp(b.pos.x, -bounds + m, bounds - m) * b.maxForce * 3;
-      _acc.z += ramp(b.pos.z, -bounds + m, bounds - m) * b.maxForce * 3;
-      _acc.y += ramp(b.pos.y, yMin + m, yMax - m) * b.maxForce * 3;
-    } else if (b.pos.y < yMin) _acc.y += b.maxForce * 2;
+      const m = 6 * L;
+      _acc.x += ramp(b.pos.x, -bounds + m, bounds - m, m) * b.maxForce * 3;
+      _acc.z += ramp(b.pos.z, -bounds + m, bounds - m, m) * b.maxForce * 3;
+      _acc.y += ramp(hy, yMin + m, yMax - m, m) * b.maxForce * 3;
+    } else if (hy < yMin) _acc.y += b.maxForce * 2;
     // Clamp, then jerk-limit (τ ≈ 0.18 s): forces change smoothly, so heading and bank do too.
     _acc.clampLength(0, b.maxForce * 1.6);
     b.accS.lerp(_acc, 1 - Math.exp(-dt / 0.18)); b.acc.copy(b.accS);
@@ -1360,7 +1479,7 @@ function stepBoids(dt) {
     if (params.features.wrapSpace) { const m = bounds;
       if (b.pos.x < -m) b.pos.x = m; else if (b.pos.x > m) b.pos.x = -m;
       if (b.pos.z < -m) b.pos.z = m; else if (b.pos.z > m) b.pos.z = -m;
-      if (b.pos.y > yMax) b.pos.y = yMin; }
+      { const gy = terrainH(b.pos.x, b.pos.z); if (b.pos.y - gy > yMax) b.pos.y = gy + yMin; } }
   }
 }
 const _e = new THREE.Euler(0, 0, 0, 'YZX'), _q = new THREE.Quaternion();
@@ -1401,6 +1520,7 @@ function buildSlots() {
       taken: -1, bob: 0, bobV: 0, tip: new THREE.Vector3(), tan: new THREE.Vector3(0, 1, 0), P2: new THREE.Vector3(), h: 1 });
   }
 }
+let terrainKey = 0;   // bumped when the preset changes the terrain, so cached ground heights refresh
 function updateSlots(t, dt) {
   const wd = grassU.uWindDir.value, wind = env.wind;
   for (const sl of slots) {
@@ -1412,7 +1532,8 @@ function updateSlots(t, dt) {
     lx += wd.x * sl.bob * 0.15; lz += wd.y * sl.bob * 0.15;
     const ln = Math.hypot(lx, lz) || 1e-4, a = Math.min(ln, 1.1), dx = lx / ln, dz = lz / ln;
     sl.h = h; sl.P2.set(dx * h * Math.sin(a), h * Math.cos(a * 0.85), dz * h * Math.sin(a));
-    sl.tip.set(sl.x, 0, sl.z).add(sl.P2);
+    if (sl.gKey !== terrainKey) { sl.gy = terrainH(sl.x, sl.z); sl.gKey = terrainKey; }
+    sl.tip.set(sl.x, sl.gy, sl.z).add(sl.P2);
     sl.tan.set(sl.P2.x * 0.85, sl.P2.y - h * 0.55, sl.P2.z * 0.85).normalize();
   }
 }
@@ -1442,15 +1563,15 @@ const _pt = new THREE.Vector3();
 function updatePerching(dt) {
   perch.clock += dt;
   const foot = 0.42 * L, wd = grassU.uWindDir.value;
-  boids.forEach((b, i) => {
-    if (specimen) { if (b.state) takeOff(b); return; }       // no stalks in the dark: everyone flies
+  for (let i = 0; i < boids.length; i++) { const b = boids[i];
+    if (specimen) { if (b.state) takeOff(b); continue; }       // no stalks in the dark: everyone flies
     if (!b.state) {
       if (perch.auto && !perch.requested && (b.restTimer -= dt) <= 0) startLanding(b, i);
       if (perch.requested && !b.state) startLanding(b, i);
-      return;
+      continue;
     }
-    if (b.releaseAt && perch.clock >= b.releaseAt) { takeOff(b); return; }
-    if (perch.auto && !perch.requested && b.state === 2 && (b.restLeft -= dt) <= 0) { takeOff(b); return; }
+    if (b.releaseAt && perch.clock >= b.releaseAt) { takeOff(b); continue; }
+    if (perch.auto && !perch.requested && b.state === 2 && (b.restLeft -= dt) <= 0) { takeOff(b); continue; }
     const sl = slots[b.slot];
     _pt.copy(sl.tip); _pt.y += foot;
     if (b.state === 1) {
@@ -1467,7 +1588,7 @@ function updatePerching(dt) {
       }
     }
     if (b.state === 2) { b.pos.copy(_pt); b.vel.set(0, 0, 0); }
-  });
+  }
 }
 const _pq2 = new THREE.Quaternion(), _tq = new THREE.Quaternion(), _upV = new THREE.Vector3(0, 1, 0);
 function orientPerched(b, dt) {
@@ -1619,9 +1740,23 @@ function ensureRT() {
   postMat.uniforms.tColor.value = sceneRT.texture; postMat.uniforms.tDepth.value = sceneRT.depthTexture; postMat.uniforms.uRes.value.set(w, h);
 }
 
-// ───────────────────────── Quality governor ─────────────────────────
-let qualityMode = 'auto', tier = startTier, lastTierChange = 0, goodSince = 0, blockedUp = { tier: -1, until: 0 };
+// ───────────────────────── Quality governor (device optimiser, continued) ─────────────────────────
+// Rungs, cheapest change first. Going down: render resolution (100% → 85% → 70% of the tier's pixel ratio), then
+// fewer flies (−20%) with more of them drawn as splats, then the next tier down (shadows, grass, post). Going up
+// retraces the same rungs. Hysteresis: drop after 1.5 s below 80% of the target frame rate, climb only after 8 s
+// above 95%, at least 2.5 s between changes, and a rung we just fell from stays blocked for 30 s.
+const RES_STEPS = [1, 0.85, 0.7];
+const rafRate = { t: new Float32Array(40), n: 0, last: 0, hz: 0 };
+function targetFps() {   // the rate the loop can reach here: display rate divided by the limiter's frame skipping, ≤ 60
+  const hz = rafRate.hz || 60, lim = params.performance.fpsLimit, skip = Math.max(1, Math.ceil((1000 / lim) * 0.92 / (1000 / hz) - 1e-6));
+  return Math.min(60, hz / skip);
+}
+let qualityMode = 'auto', tier = startTier, lastTierChange = 0, goodSince = 0, badSince = 0, blockedUp = { key: '', until: 0 }, blockedTier = { tier: -1, until: 0 };
+let resStep = startRes, shed = 0, govCap = Infinity, govWhy = tierWhy.join(', ');
+const govBlocks = {};   // rung → how many times we fell from it (each repeat doubles the 30 s block, up to 8 min)
+function blockFor(key, now) { const c = govBlocks[key] = (govBlocks[key] || 0) + 1; return now + Math.min(480000, 30000 * 2 ** (c - 1)); }
 let fpsEMA = 60;
+const probe = { on: false, n: 0, t: new Float32Array(90), done: false, ms: 0 };
 function applyGrassCounts() {
   const T = TIERS[tier];
   nearField.geometry.instanceCount = Math.min(nearField.userData.max, Math.round(T.near * env.density));
@@ -1630,41 +1765,205 @@ function applyGrassCounts() {
   if (vineyard.userData.leaves) vineyard.userData.leaves.count = [16000, 30000, 48000, 66000][tier];
   flowerGeo.setDrawRange(0, Math.round([120, 300, 600, 900][tier] * env.density * flowerScale * (env.scene === 'bliss' ? 1 : 0.4)));
 }
+function applyPixelRatio() {
+  const pr = Math.min(devicePixelRatio, TIERS[tier].dpr) * RES_STEPS[resStep];
+  if (Math.abs(renderer.getPixelRatio() - pr) > 1e-3) { renderer.setPixelRatio(pr); renderer.setSize(innerWidth, innerHeight); ensureRT(); }
+}
+function applyShed() { splatBias = shed ? 1.6 : 1; const want = Math.max(1, Math.round(Math.min(params.count * (shed ? 0.8 : 1), govCap))); if (boids.length !== want) setCount(want); }
 function applyTier(t, why) {
   tier = t; const T = TIERS[t];
-  renderer.setPixelRatio(Math.min(devicePixelRatio, T.dpr)); renderer.setSize(innerWidth, innerHeight);
+  renderer.setPixelRatio(Math.min(devicePixelRatio, T.dpr) * RES_STEPS[resStep]); renderer.setSize(innerWidth, innerHeight);
   const want = T.shadows > 0;
   if (renderer.shadowMap.enabled !== want) { renderer.shadowMap.enabled = want; scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); }
   sunLight.castShadow = want;
   if (want && sunLight.shadow.mapSize.x !== T.shadows) { sunLight.shadow.mapSize.set(T.shadows, T.shadows); sunLight.shadow.map?.dispose(); sunLight.shadow.map = null; }
+  if (!want && sunLight.shadow.map) { sunLight.shadow.map.dispose(); sunLight.shadow.map = null; }       // free the shadow map, not just stop using it
   applyGrassCounts(); ensureRT(); updatePond();
   lastTierChange = performance.now(); updateQNote(why);
 }
+// A fixed quality from the menu: tier only, full resolution, all flies.
+function setQuality(t) { qualityMode = t === 'auto' ? 'auto' : String(t); resStep = 0; shed = 0; govCap = Infinity; applyShed();
+  govWhy = t === 'auto' ? 'restarted' : 'fixed by you';
+  applyTier(t === 'auto' ? startTier : +t, t === 'auto' ? 'restarted' : ''); if (qsel) qsel.value = qualityMode; }
+const rungKey = () => tier + ':' + resStep + ':' + shed;
+function stepDown(now, why, target) {
+  blockedUp = { key: rungKey(), until: blockFor(rungKey(), now) };
+  if (resStep < RES_STEPS.length - 1) { resStep++; applyPixelRatio(); govWhy = `resolution ${Math.round(RES_STEPS[resStep] * 100)}% (${why})`; }
+  else if (!shed) { shed = 1; applyShed(); govWhy = `fewer flies, more splats (${why})`; }
+  else if (tier > 0) {
+    // Monotone: the cheaper tier keeps the shed flies and never renders at a higher pixel ratio than now.
+    const oldPr = renderer.getPixelRatio(), base = Math.min(devicePixelRatio, TIERS[tier - 1].dpr);
+    let k = 0; while (k < RES_STEPS.length - 1 && base * RES_STEPS[k] > oldPr + 1e-6) k++;
+    blockedTier = { tier, until: blockFor('tier' + tier, now) }; resStep = k;
+    applyTier(tier - 1, why); govWhy = `${TIERS[tier].name} (${why})`; lastTierChange = now; return; }
+  else if (fpsEMA < target * 0.47 && boids.length > 120) {   // already Lowest and still very slow (main's < 28 fps at 60): shed flies, not looks
+    govCap = Math.max(120, Math.round(boids.length * 0.75)); applyShed(); govWhy = `fewer flies (${boids.length}) (${why})`; }
+  else return;
+  lastTierChange = now; updateQNote(govWhy);
+}
+function stepUp(now) {
+  let next, key;
+  if (govCap < params.count) { key = 'cap'; next = () => { govCap = Math.round(govCap * 1.33); if (govCap >= params.count) govCap = Infinity; applyShed(); govWhy = `more flies back (${boids.length}, headroom)`; }; }
+  else if (shed) { key = tier + ':' + resStep + ':0'; next = () => { shed = 0; applyShed(); govWhy = 'all flies back (headroom)'; }; }
+  else if (resStep > 0) { key = tier + ':' + (resStep - 1) + ':0'; next = () => { resStep--; applyPixelRatio(); govWhy = `resolution ${Math.round(RES_STEPS[resStep] * 100)}% (headroom)`; }; }
+  else if (tier < tierCeiling && !(blockedTier.tier === tier + 1 && now < blockedTier.until)) { key = (tier + 1) + ':1:0';
+    next = () => { resStep = 1; applyTier(tier + 1, 'raised — headroom available'); govWhy = `${TIERS[tier].name} (headroom)`; lastTierChange = now; }; }
+  else return;
+  if (blockedUp.key === key && now < blockedUp.until) return;
+  next(); lastTierChange = now; updateQNote(govWhy);
+}
+// Warm-up probe: the first second of real frames (after boot) checks the starting guess. Frame intervals are
+// vsync-bound, so the probe only lowers the start; the governor is what climbs.
+function probeFrame(rawMs, now) {
+  if (probe.done || qualityMode !== 'auto') return;
+  if (!probe.on) { probe.on = true; probe.skip = 3; probe.n = 0; return; }
+  if (probe.skip > 0) { if (--probe.skip === 0) probe.start = now; return; }      // first frames compile shaders: ignore them
+  if (probe.n < probe.t.length) probe.t[probe.n++] = rawMs;
+  const el = now - probe.start;
+  if (!((el >= 1000 && probe.n >= 8) || el >= 4000)) return;
+  probe.done = true; const a = probe.t.subarray(0, probe.n).sort(); probe.ms = a[a.length >> 1] || 0;
+  const budget = 1000 / targetFps();
+  let drop = probe.ms > budget * 2.5 ? 2 : probe.ms > budget * 1.25 ? 1 : 0;
+  if (probe.n < 8) drop = Math.min(drop, 1);              // thin evidence: at most one tier
+  drop = Math.min(drop, tier);
+  if (drop) { applyTier(tier - drop, `warm-up ${probe.ms.toFixed(0)} ms/frame`); govWhy = `${tierWhy.join(', ')}; ${TIERS[tier].name} after warm-up (${probe.ms.toFixed(0)} ms/frame)`; }
+  else govWhy = `${tierWhy.join(', ')}; warm-up ${probe.ms.toFixed(0)} ms/frame`;
+  lastTierChange = now; updateQNote(govWhy);
+}
 function governor(now) {
-  if (qualityMode !== 'auto' || now - lastTierChange < 2500) return;
-  const target = Math.min(params.performance.fpsLimit, 60);
-  if (fpsEMA < target * 0.8 && tier > 0) { blockedUp = { tier, until: now + 30000 }; applyTier(tier - 1, 'dropped — frame rate was low'); goodSince = 0; }
-  else if (tier === 0 && fpsEMA < 28 && boids.length > 120) {      // already Lowest and still slow: shed flies, not looks
-    params.count = Math.max(120, Math.round(boids.length * 0.75)); setCount(params.count); lastTierChange = now;
-    const el = document.getElementById('count'); if (el) { el.value = params.count; document.getElementById('count-v').textContent = params.count; }
-    updateQNote(`fewer flies (${params.count}) — frame rate was low`); }
-  else if (fpsEMA > target * 0.95 && tier < tierCeiling) {
-    if (!goodSince) goodSince = now;
-    if (now - goodSince > 8000 && !(blockedUp.tier === tier + 1 && now < blockedUp.until)) { applyTier(tier + 1, 'raised — headroom available'); goodSince = 0; }
-  } else goodSince = 0;
+  if (qualityMode !== 'auto' || !probe.done || now - lastTierChange < 2500) return;
+  const target = targetFps();
+  if (fpsEMA < target * 0.8) { goodSince = 0; if (!badSince) badSince = now; if (now - badSince > 1500) { badSince = 0; stepDown(now, 'frame rate was low', target); } }
+  else if (fpsEMA > target * 0.95) { badSince = 0; if (!goodSince) goodSince = now; if (now - goodSince > 8000) { goodSince = 0; stepUp(now); } }
+  else { goodSince = 0; badSince = 0; }
 }
 function updateQNote(why) {
-  document.getElementById('qnote').textContent = (qualityMode === 'auto' ? `Auto picked ${TIERS[tier].name}` + (why ? ` (${why})` : '') : `Fixed at ${TIERS[tier].name}`) +
-    ` · ${isMobile ? 'phone/tablet' : 'desktop'}, ${cores} cores${navigator.deviceMemory ? ', ' + mem + ' GB' : ''}. Depth of field needs High.`;
+  document.getElementById('qnote').textContent = (qualityMode === 'auto' ? `Auto: ${TIERS[tier].name}, ${Math.round(RES_STEPS[resStep] * 100)}% resolution` + (why ? ` — ${why}` : '') : `Fixed at ${TIERS[tier].name}`) +
+    ` · GPU: ${gpu || 'unknown'}, max texture ${gpuI.maxTex || 'unknown'}, ${devicePixelRatio}× screen, display ~${rafRate.hz || '?'} Hz (aiming for ${targetFps().toFixed(0)} fps). Depth of field needs High.`;
 }
 
-// ───────────────────────── Camera: lag, look-ahead, dead zone ─────────────────────────
+// ───────────────────────── Camera: modes, springs, cuts ─────────────────────────
+// Viewpoints modelled on a robot simulator's "follow" types, rebuilt for a flock of flies:
+//   follow = Director (auto)  — the film director below picks shots, including the three modes here
+//   track  = Tracking shot    — behind the subject at a set offset, critically damped on position and look-at
+//   pov    = Mounted shot     — rides a fly (the fly's-eye view), with a little lag
+//   pan    = Pan & tilt shot  — planted on the hill, only rotates; slow damped follow with a soft dead zone
+//   free   = Orbit            — OrbitControls
+//   photo  = The photograph   — signature framing, then orbit
+// Every driven mode writes a wanted pose into _P/_T/_U + camFocal; applyCamera() blends it from the previous pose
+// (0.6–1.2 s ease) or hard-cuts, then keeps it out of the ground. Nothing here allocates per frame.
 let shaftsOn = true;
 let following = true, lookAhead = true, viewMode = 'follow', povIdx = 0, povQuat = null, compoundEye = false;
+const VIEW_ALIAS = { auto: 'follow', director: 'follow', follow: 'follow', tracking: 'track', track: 'track', mounted: 'pov', mount: 'pov', pov: 'pov',
+  pan: 'pan', pantilt: 'pan', 'pan-tilt': 'pan', 'pan&tilt': 'pan', orbit: 'free', free: 'free', photo: 'photo', photograph: 'photo' };
+const VIEW_KEYS = ['follow', 'track', 'pov', 'pan', 'free', 'photo'];                 // keyboard 1–6
+const VIEW_LABEL = { follow: 'Director', track: 'Tracking', pov: 'Mounted', pan: 'Pan & tilt', free: 'Orbit', photo: 'Photo' };
 const POV_FOV = 100; // rectilinear limit; a real fly sees ~300° around itself
+const CLEAR_MIN = 1.5, CLEAR_POV = 0.3;          // camera never closer to the ground than this (units; 1 unit = 10 mm)
 const centre = new THREE.Vector3(), flockVel = new THREE.Vector3(), desired = new THREE.Vector3();
-function cameraFollow(dt) {
+const _P = new THREE.Vector3(), _T = new THREE.Vector3(), _U = new THREE.Vector3(0, 1, 0), _r = new THREE.Vector3(), _bk = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
+const ss = (u) => u * u * u * (u * (u * 6 - 15) + 10), mixf = THREE.MathUtils.lerp;
+const fovFromFocal = (f) => THREE.MathUtils.radToDeg(2 * Math.atan(12 / f)), focalFromFov = (v) => 12 / Math.tan(THREE.MathUtils.degToRad(v) / 2);
+let camFocal = 35, camClear = CLEAR_MIN;
+// Critically damped spring (closed-form approximation): scalar state {x, v}, and a Vector3 twin.
+function sd(st, goal, w, dt) { const x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), c = st.x - goal, t = (st.v + w * c) * dt; st.v = (st.v - w * t) * e; st.x = goal + (c + t) * e; }
+function sd3(x, v, goal, w, dt) {
+  const k = w * dt, e = 1 / (1 + k + .48 * k * k + .235 * k * k * k);
+  let c = x.x - goal.x, t = (v.x + w * c) * dt; v.x = (v.x - w * t) * e; x.x = goal.x + (c + t) * e;
+  c = x.y - goal.y; t = (v.y + w * c) * dt; v.y = (v.y - w * t) * e; x.y = goal.y + (c + t) * e;
+  c = x.z - goal.z; t = (v.z + w * c) * dt; v.z = (v.z - w * t) * e; x.z = goal.z + (c + t) * e;
+}
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// The subject the tracking and pan-and-tilt shots look at: the flock's smoothed centre, heading and size.
+const subj = { C: new THREE.Vector3(), h: new THREE.Vector3(1, 0, 0), R: 10, init: false };
+function updateSubject(dt) {
   flockCentre(centre); flockVelocity(flockVel);
+  if (!subj.init) { subj.C.copy(centre); subj.init = true; subj.fresh = true; }
+  subj.C.lerp(centre, 1 - Math.exp(-dt / 0.6));
+  _t.set(flockVel.x, 0, flockVel.z);
+  if (_t.length() > 1 * L) subj.h.lerp(_t.normalize(), 1 - Math.exp(-dt / 2)).normalize();   // a milling flock has no heading
+  let s = 0; for (let i = 0; i < boids.length; i++) s += boids[i].pos.distanceTo(centre);
+  const R = boids.length ? Math.max(3 * L, 1.6 * s / boids.length) : 3 * L;
+  if (subj.fresh) { subj.R = R; subj.fresh = false; } else subj.R += (R - subj.R) * (1 - Math.exp(-dt / 1.5));
+}
+
+// Blend / cut layer.
+const camX = { u: 1, dur: 0.9, fromP: new THREE.Vector3(), fromT: new THREE.Vector3(), fromU: new THREE.Vector3(0, 1, 0), fromFocal: 35, cuts: 0, blends: 0 };
+function startBlend(dur = 0.9) {
+  if (reducedMotion) { hardCut(); return; }                    // reduced motion: cut, don't swoop
+  camX.fromP.copy(camera.position); camX.fromT.copy(controls.target); camX.fromU.copy(camera.up);
+  camX.fromFocal = focalFromFov(camera.fov); camX.u = 0; camX.dur = THREE.MathUtils.clamp(dur, 0.6, 1.2); camX.blends++;
+}
+function hardCut() { camX.u = 1; camX.cuts++; }
+function applyCamera(dt, writeLens) {
+  let focal = camFocal;
+  if (camX.u < 1) {
+    camX.u = Math.min(1, camX.u + dt / camX.dur); const e = ss(camX.u);
+    _P.lerpVectors(camX.fromP, _P, e); _T.lerpVectors(camX.fromT, _T, e); _U.lerpVectors(camX.fromU, _U, e);
+    if (_U.lengthSq() < 1e-6) _U.copy(UPV); _U.normalize();
+    focal = Math.exp(mixf(Math.log(camX.fromFocal), Math.log(camFocal), e));
+  }
+  // Ground rule, applied to the final (blended) pose so a blend can never pass through the hill.
+  const gy = groundClear(_P.x, _P.z) + camClear; if (_P.y < gy) _P.y = gy;
+  if (_T.distanceToSquared(_P) < 1e-8) _T.y += 1e-3;
+  camera.position.copy(_P); controls.target.copy(_T); camera.up.copy(_U); camera.lookAt(_T);
+  if (writeLens) { if (Math.abs(lens.focal - focal) > 0.05) { lens.focal = focal; applyLens(); } }
+  else { const v = fovFromFocal(focal); if (Math.abs(camera.fov - v) > 0.01) { camera.fov = v; camera.updateProjectionMatrix(); } }
+}
+
+function keepOutside(P) {
+  const minD = subj.R * 1.2 + 2, dx = P.x - subj.C.x, dz = P.z - subj.C.z, d = Math.hypot(dx, dz);
+  if (d >= minD) return;
+  if (d < 1e-3) { P.x = subj.C.x + minD; return; }
+  P.x = subj.C.x + dx / d * minD; P.z = subj.C.z + dz / d * minD;
+}
+// Tracking shot: behind and a little above the subject, looking a touch ahead of it.
+const trk = { init: false, P: new THREE.Vector3(), Pv: new THREE.Vector3(), T: new THREE.Vector3(), Tv: new THREE.Vector3(), goal: new THREE.Vector3() };
+function trackingShot(dt) {
+  const G = env.grassH * MM, D = THREE.MathUtils.clamp(subj.R * 1.5 + 4, 10, 80);   // behind the whole flock, not in it
+  trk.goal.copy(subj.C).addScaledVector(subj.h, -D); trk.goal.y = subj.C.y + Math.max(3, D * 0.22);
+  const gy = groundClear(trk.goal.x, trk.goal.z) + G * 1.15; if (trk.goal.y < gy) trk.goal.y = gy;   // above the grass tips
+  if (!trk.init) { trk.P.copy(trk.goal); trk.Pv.set(0, 0, 0); trk.T.copy(subj.C); trk.Tv.set(0, 0, 0); trk.init = true; }
+  sd3(trk.P, trk.Pv, trk.goal, 2.2, dt);
+  _t.copy(subj.C); if (lookAhead) _t.addScaledVector(subj.h, D * 0.15);
+  sd3(trk.T, trk.Tv, _t, 3.5, dt);
+  _P.copy(trk.P); _T.copy(trk.T); _U.copy(UPV); camFocal = lens.focal; camClear = Math.max(CLEAR_MIN, G * 1.15);
+}
+
+// Pan-and-tilt shot: a tripod planted on the hill. Position fixed; aim follows with a slow spring and a soft dead
+// zone (errors under ~3° are ignored, fully followed above ~9°); the lens zooms gently to keep the flock framed.
+const pan = { init: false, S: new THREE.Vector3(), D: 30, yaw: { x: 0, v: 0 }, pitch: { x: 0, v: 0 }, focal: { x: 35, v: 0 } };
+const PAN_DZ0 = THREE.MathUtils.degToRad(3), PAN_DZ1 = THREE.MathUtils.degToRad(9);
+function plantPan(side) {
+  const G = env.grassH * MM; pan.D = THREE.MathUtils.clamp(subj.R * 2.4, 16, 90);
+  if (PRESETS[env.scene].hill) _bk.set(subj.C.x + 2000, 0, subj.C.z + 4200).normalize(); else _bk.set(Math.cos(0.6), 0, Math.sin(0.6));
+  _r.crossVectors(_bk, UPV).normalize();
+  pan.S.copy(subj.C).addScaledVector(_bk, pan.D * 0.85).addScaledVector(_r, side * pan.D * 0.5);
+  pan.S.y = groundClear(pan.S.x, pan.S.z) + G * 1.3;
+  _t.subVectors(subj.C, pan.S);
+  pan.yaw.x = Math.atan2(-_t.z, _t.x); pan.yaw.v = 0;
+  pan.pitch.x = Math.atan2(_t.y, Math.hypot(_t.x, _t.z)); pan.pitch.v = 0;
+  pan.focal.x = panFocalFor(_t.length()); pan.focal.v = 0; pan.init = true;
+}
+const panFocalFor = (dist) => THREE.MathUtils.clamp(12 * 0.45 * dist / Math.max(subj.R, 1e-3), 18, 135);
+function softGoal(cur, err) { const a = Math.abs(err), k = THREE.MathUtils.smoothstep(a, PAN_DZ0, PAN_DZ1); return cur + err * k; }
+function panTiltShot(dt, standalone) {
+  if (!pan.init) plantPan(Math.random() < 0.5 ? -1 : 1);
+  _t.subVectors(subj.C, pan.S); const dist = _t.length();
+  // Standalone: if the flock has wandered far from (or right onto) the tripod, set up somewhere new — a cut.
+  if (standalone && (dist > pan.D * 2.6 || dist < pan.D * 0.25)) { plantPan(Math.random() < 0.5 ? -1 : 1); hardCut(); _t.subVectors(subj.C, pan.S); }
+  const yawT = Math.atan2(-_t.z, _t.x), pitchT = Math.atan2(_t.y, Math.hypot(_t.x, _t.z));
+  sd(pan.yaw, softGoal(pan.yaw.x, wrapA(yawT - pan.yaw.x)), 1.4, dt);
+  sd(pan.pitch, softGoal(pan.pitch.x, pitchT - pan.pitch.x), 1.4, dt);
+  sd(pan.focal, panFocalFor(_t.length()), 0.9, dt);
+  const cp = Math.cos(pan.pitch.x);
+  _P.copy(pan.S); _T.set(Math.cos(pan.yaw.x) * cp, Math.sin(pan.pitch.x), -Math.sin(pan.yaw.x) * cp).multiplyScalar(Math.max(dist, 1)).add(pan.S);
+  _U.copy(UPV); camFocal = pan.focal.x; camClear = CLEAR_MIN;
+}
+
+// Tracking without the director (the old manual "follow" drift; used while the user drags in Director mode).
+function cameraFollow(dt) {
   desired.copy(centre);
   if (lookAhead) desired.addScaledVector(flockVel, 0.8);               // look-ahead: lead the direction of travel
   _t.subVectors(desired, controls.target);
@@ -1673,78 +1972,92 @@ function cameraFollow(dt) {
     _t.multiplyScalar((1 - dz / d) * (1 - Math.exp(-dt * 1.6)));       // lag / smoothing
     controls.target.add(_t); camera.position.add(_t);
   }
-  // Keep the camera above the ground plane and out of the soil.
-  if (camera.position.y < 1.5) camera.position.y = 1.5;
 }
 
 // ───────────────────────── Film director (Follow the flock) ─────────────────────────
 // A small shot list a camera crew would use on a nature film. Each shot is a function of time u∈[0,1] and the
 // smoothed subject (centre C, heading h, right r, "back" = away from the hill so the hill sits behind the flock).
 // Framing: horizon level, rule of thirds with lead room on the side the flock is heading, never under the ground
-// or buried in grass. Transitions: hard cuts, or a 2 s eased blend for moves that stay on the same side.
-const dirS = { C: new THREE.Vector3(), h: new THREE.Vector3(1, 0, 0), cur: -1, t: 0, dur: 1, bag: [], blend: 1, userUntil: 0,
-  fromP: new THREE.Vector3(), fromT: new THREE.Vector3(), fromFocal: 35, fromF: 11, hero: 0, label: '' };
-const _P = new THREE.Vector3(), _T = new THREE.Vector3(), _r = new THREE.Vector3(), _bk = new THREE.Vector3(), UPV = new THREE.Vector3(0, 1, 0);
-const ss = (u) => u * u * u * (u * (u * 6 - 15) + 10), mixf = THREE.MathUtils.lerp;
+// or buried in grass. Transitions: a hard cut when the shot changes subject (flock ↔ one fly ↔ another fly),
+// otherwise an eased 0.9 s blend of position, look-at and focal length.
+const dirS = { C: subj.C, h: subj.h, cur: -1, t: 0, dur: 1, bag: [], userUntil: 0, manual: false, subject: '', justCut: false, hero: 0, label: '' };
+const dirK = { C: subj.C, h: subj.h, r: _r, back: _bk, G: 0, hero: null };
 let focusGoal = 30, focusMode = 'flock';
+const shotRes = { focal: 35, f: 8, focus: 'flock', ox: 0, low: false, top: false };   // shared: shots return this, no allocation
+function SR(focal, f, focus, ox, low, top) { const r = shotRes; r.focal = focal; r.f = f; r.focus = focus; r.ox = ox; r.low = low; r.top = top; return r; }
 const SHOTS = [
-  { n: 'Establishing crane', dur: 13, cut: true, hill: true, fn: (u, k) => { const e = ss(u); _P.copy(k.C).addScaledVector(k.back, mixf(34, 12, e)); _P.y += mixf(18, 4, e);
-      _T.copy(k.C).addScaledVector(k.back, -mixf(90, 0, e)); _T.y += mixf(22, 0, e); return { focal: mixf(24, 35, e), f: 11, focus: 'flock', ox: 0 }; } },   // crane down from the hill to the flock
-  { n: 'Tracking dolly',     dur: 10, cut: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.r, 15).addScaledVector(k.back, 8).addScaledVector(k.h, mixf(-3, 4, u)); _P.y = k.C.y + 0.6; _T.copy(k.C); return { focal: 50, f: 9, focus: 'flock', ox: 0.33 }; } },
-  { n: 'Grass-level push-in', dur: 9, cut: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, mixf(28, 11, ss(u))); _P.y = k.G * 0.7; _T.copy(k.C); return { focal: 35, f: 4, focus: 'flock', ox: 0.2, low: true }; } },
-  { n: 'Orbiting arc',       dur: 12, cut: false, fn: (u, k) => { const a = u * 2.1 - 0.6; _P.copy(k.C).addScaledVector(k.r, Math.cos(a) * 14).addScaledVector(k.h, Math.sin(a) * 14); _P.y += k.G * 0.35; _T.copy(k.C); return { focal: 35, f: 8, focus: 'flock', ox: 0 }; } },
-  { n: 'Overhead',           dur: 8,  cut: true, fn: (u, k) => { _P.copy(k.C); _P.y += mixf(12, 8, u); _T.copy(k.C); return { focal: 35, f: 11, focus: 'flock', ox: 0, top: true }; } },
-  { n: 'Telephoto from afar', dur: 11, cut: true, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 60).addScaledVector(k.r, mixf(-8, 8, u)); _P.y = k.C.y + 6; _T.copy(k.C); return { focal: 135, f: 8, focus: 'flock', ox: 0.25 }; } },
-  { n: 'Rack focus to the hill', dur: 9, cut: false, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 16); _P.y += 2; _T.copy(k.C).addScaledVector(k.back, -30); _T.y += 3; return { focal: 85, f: 5.6, focus: u > 0.35 && u < 0.78 ? 'hill' : 'flock', ox: -0.25 }; } },
-  { n: 'Hero close-up',      dur: 10, cut: true, fn: (u, k) => { const b = k.hero; _P.copy(b.pos).addScaledVector(k.h, -3.2).addScaledVector(k.r, 1.6); _P.y += 0.7; _T.copy(b.pos); return { focal: 60, f: 8, focus: 'hero', ox: 0.25 }; } },
+  { n: 'Establishing crane', dur: 13, hill: true, fn: (u, k) => { const e = ss(u); _P.copy(k.C).addScaledVector(k.back, mixf(34, 12, e)); _P.y += mixf(18, 4, e);
+      _T.copy(k.C).addScaledVector(k.back, -mixf(90, 0, e)); _T.y += mixf(22, 0, e); return SR(mixf(24, 35, e), 11, 'flock', 0, false, false); } },   // crane down from the hill to the flock
+  { n: 'Tracking dolly',     dur: 10, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.r, 15).addScaledVector(k.back, 8).addScaledVector(k.h, mixf(-3, 4, u)); _P.y = k.C.y + 0.6; _T.copy(k.C); return SR(50, 9, 'flock', 0.33, false, false); } },
+  { n: 'Grass-level push-in', dur: 9, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, mixf(28, 11, ss(u))); _P.y = terrainH(_P.x, _P.z) + k.G * 0.7; _T.copy(k.C); return SR(35, 4, 'flock', 0.2, true, false); } },
+  { n: 'Orbiting arc',       dur: 12, fn: (u, k) => { const a = u * 2.1 - 0.6; _P.copy(k.C).addScaledVector(k.r, Math.cos(a) * 14).addScaledVector(k.h, Math.sin(a) * 14); _P.y += k.G * 0.35; _T.copy(k.C); return SR(35, 8, 'flock', 0, false, false); } },
+  { n: 'Overhead',           dur: 8,  fn: (u, k) => { _P.copy(k.C); _P.y += mixf(12, 8, u); _T.copy(k.C); return SR(35, 11, 'flock', 0, false, true); } },
+  { n: 'Telephoto from afar', dur: 11, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 60).addScaledVector(k.r, mixf(-8, 8, u)); _P.y = k.C.y + 6; _T.copy(k.C); return SR(135, 8, 'flock', 0.25, false, false); } },
+  { n: 'Rack focus to the hill', dur: 9, hill: true, fn: (u, k) => { _P.copy(k.C).addScaledVector(k.back, 16); _P.y += 2; _T.copy(k.C).addScaledVector(k.back, -30); _T.y += 3; return SR(85, 5.6, u > 0.35 && u < 0.78 ? 'hill' : 'flock', -0.25, false, false); } },
+  { n: 'Hero close-up',      dur: 10, subject: 'hero', fn: (u, k) => { const b = k.hero; _P.copy(b.pos).addScaledVector(k.h, -3.2).addScaledVector(k.r, 1.6); _P.y += 0.7; _T.copy(b.pos); return SR(60, 8, 'hero', 0.25, false, false); } },
+  { n: 'Tracking shot',      dur: 10, mode: 'track' },
+  { n: 'Pan & tilt',         dur: 10, mode: 'pan' },
+  { n: 'Riding a fly',       dur: 8,  mode: 'pov', subject: 'hero' },
 ];
+function shotSubject(sh) { return sh.subject === 'hero' ? 'fly' + dirS.hero : 'flock'; }
 function nextShot(first) {
   const hasHill = PRESETS[env.scene].hill > 0;
-  if (!dirS.bag.length) { dirS.bag = SHOTS.map((_, i) => i).filter(i => hasHill || !SHOTS[i].hill).filter(i => i !== dirS.cur).sort(() => Math.random() - 0.5); }
-  const i = first ? (boids.length > 200 ? 0 : 1) : dirS.bag.pop(), sh = SHOTS[i];   // small flock: open on the dolly; a swarm: open wide on the crane
-  dirS.fromP.copy(camera.position); dirS.fromT.copy(controls.target); dirS.fromFocal = lens.focal; dirS.fromF = lens.fstop;
-  dirS.blend = sh.cut || first ? 1 : 0;
+  if (!dirS.bag.length) { dirS.bag = SHOTS.map((_, i) => i).filter(i => hasHill || !SHOTS[i].hill).filter(i => i !== dirS.cur)
+    .filter(i => !reducedMotion || !(SHOTS[i].mode === 'pov' || SHOTS[i].n === 'Orbiting arc'))   /* reduced motion: no ride-along, no sweeping arc */.sort(() => Math.random() - 0.5); }
+  const i = first ? (boids.length > 200 ? 0 : SHOTS.findIndex(s => s.mode === 'track')) : dirS.bag.pop(), sh = SHOTS[i];   // open outside the flock: a swarm on the wide crane, a small flock on the tracking shot
+  if (sh.subject === 'hero') {              // a new fly to feature; ride-along picks a flying one
+    let h = Math.floor(Math.random() * boids.length);
+    if (sh.mode === 'pov') for (let k = 0; k < boids.length && boids[h].state === 2; k++) h = (h + 1) % boids.length;
+    dirS.hero = h;
+  }
+  const subject = shotSubject(sh);
   dirS.cur = i; dirS.t = 0; dirS.dur = sh.dur; dirS.label = sh.n;
-  dirS.hero = Math.floor(Math.random() * boids.length);
+  if (sh.mode === 'track') trk.init = false;
+  if (sh.mode === 'pan') pan.init = false;
+  if (sh.mode === 'pov') { povIdx = dirS.hero; gz = null; }
+  dirS.justCut = first || subject !== dirS.subject;
+  if (dirS.justCut) hardCut(); else startBlend(0.9);
+  dirS.subject = subject;
   return sh;
 }
 function director(dt) {
-  flockCentre(centre); flockVelocity(flockVel);
-  if (dirS.cur < 0) { dirS.C.copy(centre); if (flockVel.lengthSq() > 1e-6) dirS.h.set(flockVel.x, 0, flockVel.z).normalize(); nextShot(true); }
-  dirS.C.lerp(centre, 1 - Math.exp(-dt / 0.6));
-  _t.set(flockVel.x, 0, flockVel.z);
-  if (_t.length() > 1 * L) dirS.h.lerp(_t.normalize(), 1 - Math.exp(-dt / 2)).normalize();   // a milling flock has no heading
-  _r.crossVectors(dirS.h, UPV).normalize();
-  if (PRESETS[env.scene].hill) _bk.set(dirS.C.x + 2000, 0, dirS.C.z + 4200).normalize(); else _bk.set(Math.cos(0.6), 0, Math.sin(0.6));
-  const k = { C: dirS.C, h: dirS.h, r: _r, back: _bk, G: env.grassH * MM, hero: boids[dirS.hero % boids.length] };
+  if (dirS.cur < 0) nextShot(true);
+  if (dirS.manual) { dirS.manual = false; startBlend(1.0); }   // back from a user drag: ease into the shot
+  _r.crossVectors(subj.h, UPV).normalize();
+  if (PRESETS[env.scene].hill) _bk.set(subj.C.x + 2000, 0, subj.C.z + 4200).normalize(); else _bk.set(Math.cos(0.6), 0, Math.sin(0.6));
+  dirK.G = env.grassH * MM; dirK.hero = boids[dirS.hero % boids.length];
   let sh = SHOTS[dirS.cur];
   dirS.t += dt; if (dirS.t >= dirS.dur) sh = nextShot(false);
-  const u = Math.min(1, dirS.t / dirS.dur), res = sh.fn(u, k);
-  // Ground / grass rule: stay above the terrain, and above the grass tips unless this is the grass-level shot.
-  _P.y = Math.max(_P.y, groundClear(_P.x, _P.z) + (res.low ? 2 : k.G * 1.15));
-  // Rule of thirds with lead room: aim off-centre so the empty two-thirds is on the side the flock is heading.
-  if (res.ox && !res.top) {
-    const fwd = _t.subVectors(_T, _P), d = fwd.length(); const right = new THREE.Vector3().crossVectors(fwd, UPV).normalize();
-    const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect), halfW = d * Math.tan(hfov / 2);
-    const side = Math.sign(right.dot(dirS.h)) || 1;
-    _T.addScaledVector(right, side * Math.abs(res.ox) * halfW);
+  else dirS.justCut = false;
+  let focal, fst = lens.fstop;
+  if (sh.mode) {
+    if (sh.mode === 'track') trackingShot(dt); else if (sh.mode === 'pan') panTiltShot(dt, false); else flyEyeCamera(dt);
+    focal = camFocal;
+    focusMode = sh.mode === 'pov' ? 'hero' : 'flock';
+    focusGoal = camera.position.distanceTo(sh.mode === 'pov' ? _T : subj.C);
+  } else {
+    const u = Math.min(1, dirS.t / dirS.dur), res = sh.fn(u, dirK);
+    // Outside the flock: wide flock shots (not the hero close-up or overhead) keep the lens at least 1.2 flock radii
+    // from its centre, horizontally, so the camera never starts in the middle of the swarm.
+    if (!sh.subject && !res.top) keepOutside(_P);
+    // Ground / grass rule: stay above the terrain, and above the grass tips unless this is the grass-level shot.
+    _P.y = Math.max(_P.y, groundClear(_P.x, _P.z) + (res.low ? 2 : dirK.G * 1.15));
+    // Rule of thirds with lead room: aim off-centre so the empty two-thirds is on the side the flock is heading.
+    if (res.ox && !res.top) {
+      const fwd = _t.subVectors(_T, _P), d = fwd.length(); _sv.crossVectors(fwd, UPV).normalize();
+      const hfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2) * camera.aspect), halfW = d * Math.tan(hfov / 2);
+      const side = Math.sign(_sv.dot(subj.h)) || 1;
+      _T.addScaledVector(_sv, side * Math.abs(res.ox) * halfW);
+    }
+    if (res.top) _U.copy(subj.h); else _U.copy(UPV);
+    focal = res.focal; fst = res.f; camClear = CLEAR_MIN;
+    focusMode = res.focus;
+    focusGoal = res.focus === 'hill' ? _P.distanceTo(_t.set(-2000, 600, -4200)) : _P.distanceTo(res.focus === 'hero' ? dirK.hero.pos : subj.C);
   }
-  // Blend (2 s, eased) or cut.
-  let focal = res.focal, fst = res.f;
-  if (dirS.blend < 1) {
-    dirS.blend = Math.min(1, dirS.blend + dt / 2); const e = ss(dirS.blend);
-    _P.lerpVectors(dirS.fromP, _P, e); _T.lerpVectors(dirS.fromT, _T, e);
-    focal = Math.exp(mixf(Math.log(dirS.fromFocal), Math.log(res.focal), e)); fst = mixf(dirS.fromF, res.f, e);
-  }
-  camera.position.copy(_P); controls.target.copy(_T);
-  if (res.top) camera.up.copy(dirS.h); else camera.up.set(0, 1, 0);
-  camera.lookAt(_T);
-  if (Math.abs(lens.focal - focal) > 0.05) { lens.focal = focal; applyLens(); }
-  lens.fstop = fst;
-  focusMode = res.focus;
-  focusGoal = res.focus === 'hill' ? camera.position.distanceTo(_t.set(-2000, 600, -4200))
-            : camera.position.distanceTo(res.focus === 'hero' ? k.hero.pos : dirS.C);
-  if (dirS.blend >= 1 && dirS.t < dt * 1.5 && sh.cut) focusDist = focusGoal;   // snap focus on a cut
+  camFocal = focal;
+  applyCamera(dt, sh.mode !== 'pov');
+  if (camX.u >= 1) lens.fstop = fst; else lens.fstop = mixf(lens.fstop, fst, 1 - Math.exp(-dt * 4));
+  if (dirS.justCut) focusDist = focusGoal;   // snap focus on a cut
 }
 
 // ───────────────────────── The photograph (signature views) ─────────────────────────
@@ -1769,7 +2082,7 @@ function syncLensUI() {
   }
 }
 
-// ───────────────────────── Through a fly's eyes ─────────────────────────
+// ───────────────────────── Through a fly's eyes (Mounted shot) ─────────────────────────
 // The camera sits on the fly's head, facing along its body axis (+x in the fly's frame), and inherits its
 // bank and pitch. Flies see ~300° with ~750 ommatidia per eye, each sampling a ~5° patch: very wide,
 // very coarse, and effectively everything in focus (tiny apertures), so depth of field is off here.
@@ -1778,9 +2091,9 @@ const _fwd = new THREE.Vector3(), _up = new THREE.Vector3(), _pq = new THREE.Qua
 // Gaze stabilisation, modelled on how flies actually look: the head stays nearly level (only ~20% of body roll,
 // capped at 7°), gaze follows the low-passed flight direction rather than the body, and heading changes happen as
 // brief saccades between fixations (real saccades ≈ 50 ms; slowed to 140 ms so it's comfortable to watch).
-function sd(st, goal, w, dt) { const x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), c = st.x - goal, t = (st.v + w * c) * dt; st.v = (st.v - w * t) * e; st.x = goal + (c + t) * e; }
-const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+// The mount itself has a little give (position springs at ω≈8–9, not rigid), so the view doesn't shake with the fly.
 let gz = null; const _vS = new THREE.Vector3(), _dir = new THREE.Vector3();
+const riding = () => viewMode === 'pov' || (viewMode === 'follow' && !dirS.manual && dirS.cur >= 0 && SHOTS[dirS.cur].mode === 'pov');
 function flyEyeCamera(dt) {
   const b = boids[povIdx % boids.length];
   const heading = b.state === 2 ? _fwd.set(1, 0, 0).applyQuaternion(b.quat) : b.vel;   // perched: sway with the stalk
@@ -1798,66 +2111,107 @@ function flyEyeCamera(dt) {
   }
   sd(gz.pitch, THREE.MathUtils.clamp(Math.asin(THREE.MathUtils.clamp(_vS.y / sp, -1, 1)) * 0.5, -0.35, 0.35), 3, dt);
   sd(gz.roll, THREE.MathUtils.clamp(b.roll * 0.2, -0.12, 0.12), 4, dt);
-  sd(gz.px, b.pos.x, 14, dt); sd(gz.py, b.pos.y + 0.12 * L, 9, dt); sd(gz.pz, b.pos.z, 14, dt);
+  sd(gz.px, b.pos.x, 9, dt); sd(gz.py, b.pos.y + 0.12 * L, 8, dt); sd(gz.pz, b.pos.z, 9, dt);
   const cp = Math.cos(gz.pitch.x); _dir.set(Math.cos(gz.yaw) * cp, Math.sin(gz.pitch.x), -Math.sin(gz.yaw) * cp);
-  camera.position.set(gz.px.x, gz.py.x, gz.pz.x).addScaledVector(_dir, 0.55 * L);
-  camera.up.set(0, 1, 0).applyAxisAngle(_dir, gz.roll.x);
-  controls.target.copy(camera.position).addScaledVector(_dir, 5 * L); camera.lookAt(controls.target);
-  const vf = Math.min(100, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(55)) / camera.aspect))); // 110° horizontal
-  if (Math.abs(camera.fov - vf) > 0.01) { camera.fov = vf; camera.updateProjectionMatrix(); }
+  _P.set(gz.px.x, gz.py.x, gz.pz.x).addScaledVector(_dir, 0.55 * L);
+  _U.copy(UPV).applyAxisAngle(_dir, gz.roll.x);
+  _T.copy(_P).addScaledVector(_dir, 5 * L);
+  const vf = Math.min(POV_FOV, THREE.MathUtils.radToDeg(2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(55)) / camera.aspect))); // 110° horizontal
+  camFocal = focalFromFov(vf); camClear = CLEAR_POV;
 }
 
 // ───────────────────────── Frame update ─────────────────────────
-const buckets = [[], [], [], []];
+const bucketIds = [new Int32Array(MAX_FLIES), new Int32Array(MAX_FLIES), new Int32Array(MAX_FLIES), new Int32Array(MAX_FLIES)], bucketN = new Int32Array(4);
 // Triangle budget per tier: detail LODs are filled nearest-first up to these caps; everything else is a speck.
-const LOD_CAP = [[0, 0, 40], [4, 24, 90], [8, 48, 160], [12, 64, 240]], order = [];
+const LOD_CAP = [[0, 0, 40], [4, 24, 90], [8, 48, 160], [12, 64, 240]];
+// Draw order, biggest on screen first, without allocating: one Float64Array key per fly packs (QMAX − px·64) and the
+// fly index, so a plain numeric typed-array sort (in place, no comparator) orders them. Unused slots hold +Infinity.
+const orderIds = new Int32Array(MAX_FLIES), sortKeys = new Float64Array(MAX_FLIES).fill(Infinity), SORT_QMAX = 64e6;
+let orderN = 0;
 let drawnTris = 0, simTime = 0;
-const _sv = new THREE.Vector3(), liveCand = [];
+const _sv = new THREE.Vector3(), liveIds = new Int32Array(MAX_FLIES);
+const _col = new THREE.Color(), splatIds = new Int32Array(MAX_FLIES), lodN = [0, 0, 0];
+// Fixed-step simulation: boids, stalks and perching advance in 1/60 s steps (at most 4 per frame; any backlog
+// beyond that is dropped, so a stalled phone slows the flies down instead of spiralling). Rendering interpolates
+// each fly between its last two steps, so motion stays smooth whatever the frame rate. b.pos holds the
+// interpolated (drawn) position between frames; b._sp the true simulated one.
+const SIM_H = 1 / 60, SIM_MAX_STEPS = 4, TELEPORT2 = () => (3 * L) * (3 * L);
+let simAcc = 0, simClock = 0, simSteps = 0;
+function simulate(sdt) {
+  for (let i = 0; i < boids.length; i++) { const b = boids[i]; b.pos.copy(b._sp); }   // back to the simulated state
+  simAcc += sdt; let n = 0;
+  while (simAcc >= SIM_H && n < SIM_MAX_STEPS) {
+    for (let i = 0; i < boids.length; i++) boids[i]._pp.copy(boids[i].pos);
+    if (params.features.run) stepBoids(SIM_H);
+    simClock += SIM_H; updateSlots(simClock, SIM_H);
+    if (params.features.run) updatePerching(SIM_H);
+    simAcc -= SIM_H; n++;
+  }
+  if (n === SIM_MAX_STEPS && simAcc >= SIM_H) simAcc = 0;
+  simSteps += n;
+  const a = simAcc / SIM_H, tp = TELEPORT2();
+  for (let i = 0; i < boids.length; i++) { const b = boids[i]; b._sp.copy(b.pos);
+    if (b.state !== 2 && b._pp.distanceToSquared(b._sp) < tp) b.pos.lerpVectors(b._pp, b._sp, a); }
+  uploadStalks();
+}
 function update(dt) {
   const sdt = dt * params.performance.simSpeed;
   simTime += sdt;
-  if (params.features.run) stepBoids(sdt);
-  updateSlots(simTime, sdt); uploadStalks();
-  if (params.features.run) updatePerching(sdt);
+  simulate(sdt);
 
-  const T = TIERS[tier], fpx = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
-  buckets[0].length = buckets[1].length = buckets[2].length = buckets[3].length = 0; liveCand.length = 0; order.length = 0;
+  const ride = riding(), T = TIERS[tier], fpx = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  bucketN[0] = bucketN[1] = bucketN[2] = bucketN[3] = 0; let liveN = 0, nk = 0;
   for (let i = 0; i < boids.length; i++) {
     const b = boids[i]; if (b.state === 2) orientPerched(b, sdt); else orient(b, sdt);
     b.rig.foldTgt = b.state === 2 ? 1 : 0;
     b.rig.blur = wingBlur && flapping && params.performance.simSpeed >= 0.45 && b.rig.fold < 0.25;
     advanceRig(b.rig, sdt);
     const px = (L * fpx) / Math.max(1e-4, camera.position.distanceTo(b.pos)); b.px = px; b.row = -1;
-    if (viewMode === 'pov' && i === povIdx % boids.length) continue;   // don't render the fly we're riding
-    order.push(i);
+    if (ride && i === povIdx % boids.length) { b.splat = true; continue; }   // don't render the fly we're riding
+    sortKeys[nk++] = (SORT_QMAX - Math.round(Math.min(px, 1e6) * 64)) * 2048 + i;
   }
-  order.sort((a, b) => boids[b].px - boids[a].px);
-  { const cap = LOD_CAP[tier], n = [0, 0, 0];
-    for (const i of order) { const px = boids[i].px; let lod = px > 150 * T.lodBias ? 0 : px > 45 * T.lodBias ? 1 : px > 12 ? 2 : 3;
+  for (let k = nk; k < sortKeys.length && sortKeys[k] !== Infinity; k++) sortKeys[k] = Infinity;
+  sortKeys.sort();
+  for (let k = 0; k < nk; k++) { const key = sortKeys[k]; orderIds[k] = key - Math.floor(key / 2048) * 2048; }
+  orderN = nk;
+  let nSplat = 0;
+  { const cap = LOD_CAP[tier], n = lodN; n[0] = n[1] = n[2] = 0; const splatAt = SPLAT_PX[tier] * splatBias;
+    for (let oi = 0; oi < orderN; oi++) { const i = orderIds[oi], px = boids[i].px;
+      if (px < (boids[i].splat ? splatAt * 1.25 : splatAt)) { splatIds[nSplat++] = i; boids[i].splat = true; continue; }   // far field: a gaussian splat (25% band so it doesn't flicker)
+      boids[i].splat = false;
+      let lod = px > 150 * T.lodBias ? 0 : px > 45 * T.lodBias ? 1 : px > 12 ? 2 : 3;
       lod = Math.max(lod, T.minLod); while (lod < 3 && n[lod] >= cap[lod]) lod++;
-      if (lod < 3) { n[lod]++; liveCand.push(i); } buckets[lod].push(i); } }
+      if (lod < 3) { n[lod]++; liveIds[liveN++] = i; } bucketIds[lod][bucketN[lod]++] = i; } }
   // Biggest-on-screen flies get live rows (own wingbeat, legs); the rest use the shared baked rows.
-  for (let r = 0; r < Math.min(LIVE_ROWS, liveCand.length); r++) { const b = boids[liveCand[r]]; b.row = r; writeBones(r, b.rig, sdt); }
+  for (let r = 0; r < Math.min(LIVE_ROWS, liveN); r++) { const b = boids[liveIds[r]]; b.row = r; writeBones(r, b.rig, sdt); }
   writeAtlas();
   boneTex.needsUpdate = true;
   if (fanMesh) {
     let n = 0; fanMat.uniforms.uTime.value = simTime;
     for (let i = 0; i < boids.length; i++) { const b = boids[i];
-      if (!b.rig.blur || (viewMode === 'pov' && i === povIdx % boids.length)) continue;
+      if (!b.rig.blur || b.splat || (ride && i === povIdx % boids.length)) continue;
       _m.compose(b.pos, _q.copy(b.quat).multiply(Q_UP), flyScale(b)); fanMesh.setMatrixAt(n++, _m); }
     fanMesh.count = n; fanMesh.instanceMatrix.needsUpdate = true;
   }
   drawnTris = 0;
-  lodMeshes.forEach((m, li) => {
-    const ids = buckets[li], fly = m.geometry.attributes.flyIdx;
-    for (let k = 0; k < ids.length; k++) { const b = boids[ids[k]]; _m.compose(b.pos, _q.copy(b.quat).multiply(Q_UP), flyScale(b)); m.setMatrixAt(k, _m); if (fly) fly.array[k] = b.row >= 0 ? b.row : bakedRow(b.rig); }
-    m.count = ids.length; m.instanceMatrix.needsUpdate = true; if (fly) fly.needsUpdate = true; drawnTris += ids.length * m.userData.tris;
-  });
+  for (let li = 0; li < lodMeshes.length; li++) { const m = lodMeshes[li];
+    const ids = bucketIds[li], nIds = bucketN[li], fly = m.geometry.attributes.flyIdx;
+    for (let k = 0; k < nIds; k++) { const b = boids[ids[k]]; _m.compose(b.pos, _q.copy(b.quat).multiply(Q_UP), flyScale(b)); m.setMatrixAt(k, _m); if (fly) fly.array[k] = b.row >= 0 ? b.row : bakedRow(b.rig); }
+    m.count = nIds; m.instanceMatrix.needsUpdate = true; if (fly) fly.needsUpdate = true; drawnTris += nIds * m.userData.tris;
+  }
+  splatMat.uniforms.uFpx.value = fpx;
+  splatMat.uniforms.uLight.value.copy(hemi.color).multiplyScalar(hemi.intensity * 0.3).add(_col.copy(sunLight.color).multiplyScalar(sunLight.intensity * 0.1));
+  writeSplats(splatIds, nSplat); drawnTris += nSplat * 2;
   updateHeroSplat(dt);
-  if (viewMode === 'pov' && boids.length) flyEyeCamera(dt);
-  else if (viewMode === 'follow' && performance.now() > dirS.userUntil) director(dt);
-  else { if (viewMode === 'follow') cameraFollow(dt); controls.update();
-    const gy = groundClear(camera.position.x, camera.position.z) + 1.5; if (camera.position.y < gy) { camera.position.y = gy; } }
+  updateSubject(dt);
+  const directing = viewMode === 'follow' && performance.now() > dirS.userUntil;
+  if (!boids.length) controls.update();
+  else if (viewMode === 'pov') { flyEyeCamera(dt); applyCamera(dt, false); }
+  else if (viewMode === 'track') { trackingShot(dt); applyCamera(dt, false); }
+  else if (viewMode === 'pan') { panTiltShot(dt, true); applyCamera(dt, true); syncLensUI(); }
+  else if (directing) director(dt);
+  else { if (viewMode === 'follow') { dirS.manual = true; camX.u = 1; cameraFollow(dt); } controls.update();
+    const gy = groundClear(camera.position.x, camera.position.z) + CLEAR_MIN; if (camera.position.y < gy) { camera.position.y = gy; } }
 
   // Grass + pollen follow the camera; sun direction in view space for translucency.
   grassU.uTime.value = simTime; worldU.uWorldTime.value = simTime; worldU.uWind.value = env.wind; grassU.uWind.value = env.wind; grassU.uHeight.value = env.grassH * MM;
@@ -1881,20 +2235,20 @@ function update(dt) {
   if (tier >= 2 && performance.now() - lastCapture > 15000) captureProbe();      // clouds drift into reflections
   // Autofocus on the flock (eased, like a focus puller).
   if (viewMode === 'photo') { focusGoal = camera.position.distanceTo(controls.target); focusMode = 'hill'; }
-  else if (!(viewMode === 'follow' && performance.now() > dirS.userUntil)) { flockCentre(centre); focusGoal = camera.position.distanceTo(centre); focusMode = 'flock'; }
+  else if (!(viewMode === 'follow' && performance.now() > dirS.userUntil)) {  focusGoal = camera.position.distanceTo(centre); focusMode = 'flock'; }
   focusDist += (focusGoal - focusDist) * (1 - Math.exp(-dt * (focusMode === 'hill' ? 1.2 : 3)));
   focusDist = Math.max(focusDist, lens.focal * 0.13);
   if (viewMode === 'photo' && focusDist > 3000) focusDist = 3000;          // ≈ hyperfocal for 35 mm f/11: everything from ~4 m sharp                    // macro guard: keep s > 1.3 f
 
-  const eyeOn = compoundEye && viewMode === 'pov';
+  const eyeOn = compoundEye && ride;
   if (T.post || eyeOn) {
     ensureRT();
     const f = lens.focal, s = Math.max(focusDist * 10, f * 1.05); // mm
     const cocMM = (f * f) / (lens.fstop * (s - f));
-    Object.assign(postMat.uniforms.uNear, { value: camera.near }); postMat.uniforms.uFar.value = camera.far;
+    postMat.uniforms.uNear.value = camera.near; postMat.uniforms.uFar.value = camera.far;
     postMat.uniforms.uFocus.value = focusDist; postMat.uniforms.uCoc.value = cocMM / 24 * sceneRT.height;
     postMat.uniforms.uMaxBlur.value = 7 * renderer.getPixelRatio(); postMat.uniforms.uTime.value = simTime;
-    postMat.uniforms.uDof.value = lens.dof && T.post >= 2 && viewMode !== 'pov' ? 1 : 0;
+    postMat.uniforms.uDof.value = lens.dof && T.post >= 2 && !ride ? 1 : 0;
     postMat.uniforms.uSSR.value = pondProbe.visible && waterU.uMode.value > 0.5 ? 1 : 0;
     if (postMat.uniforms.uSSR.value) { const U = postMat.uniforms; U.uProj.value.copy(camera.projectionMatrix); U.uProjInv.value.copy(camera.projectionMatrixInverse);
       U.uCamWorld.value.copy(camera.matrixWorld); U.uViewM.value.copy(camera.matrixWorldInverse); U.uProbe.value = probeRT.texture; }
@@ -1915,12 +2269,41 @@ function update(dt) {
 }
 
 let lastStats = 0;
-function stats(now) {
-  if (now - lastStats < 500) return; lastStats = now;
-  document.getElementById('stats').innerHTML =
-    `<b>${fpsEMA.toFixed(0)}</b> fps · ${TIERS[tier].name}${qualityMode === 'auto' ? ' (auto)' : ''} · ${boids.length} flies (${boids.filter(b => b.state === 2).length} perched) · ${((nearField.geometry.instanceCount + farField.geometry.instanceCount) / 1000).toFixed(1)}k blades<br>` +
-    `${viewMode === 'follow' && performance.now() > dirS.userUntil ? '🎬 ' + dirS.label + ' · ' : ''}${(drawnTris / 1000).toFixed(0)}k tris · ${renderer.info.render.calls} draw calls · ${lens.focal}mm f/${lens.fstop.toFixed(1)}`;
+// Memory watchdog: every 5 s, GPU object counts (renderer.info.memory) and the JS heap where the browser exposes it.
+// The baseline is taken 10 s after boot; a warning shows if geometries or textures keep climbing well past it, or
+// the heap grows on every sample for a minute.
+const memW = { base: null, g: new Int32Array(12), t: new Int32Array(12), p: new Int32Array(12), h: new Float64Array(12), n: 0, last: 0, warn: '' };
+// Rising = never fell over the window and ended higher than it started (catches stepwise leaks, not just strict climbs).
+function rising(a, win) { if (memW.n < win) return false; let ok = true; for (let j = 1; j < win; j++) { const x = a[(memW.n - win + j - 1) % 12], y = a[(memW.n - win + j) % 12]; if (y < x) ok = false; }
+  return ok && a[(memW.n - 1) % 12] > a[(memW.n - win) % 12]; }
+function watchMemory(now) {
+  if (now - memW.last < 5000) return; memW.last = now;
+  const m = renderer.info.memory, pr = renderer.info.programs ? renderer.info.programs.length : 0, h = performance.memory ? performance.memory.usedJSHeapSize / 1048576 : 0, k = memW.n % 12;
+  memW.g[k] = m.geometries; memW.t[k] = m.textures; memW.p[k] = pr; memW.h[k] = h; memW.n++;
+  if (!memW.base) { if (now > 10000) memW.base = { g: m.geometries, t: m.textures, p: pr, h }; return; }
+  memW.warn = (rising(memW.g, 4) && m.geometries > memW.base.g * 1.25 + 4) ? 'geometries growing' : (rising(memW.t, 4) && m.textures > memW.base.t * 1.25 + 4) ? 'textures growing'
+    : (rising(memW.p, 4) && pr > memW.base.p * 1.25 + 4) ? 'shader programs growing' : (rising(memW.h, 8) && h > memW.base.h * 1.5) ? 'JS heap growing' : '';
+  if (memW.warn) console.warn('memory watchdog:', memW.warn, m.geometries, m.textures, pr, h.toFixed(1) + ' MB');
 }
+function perchedCount() { let n = 0; for (let i = 0; i < boids.length; i++) if (boids[i].state === 2) n++; return n; }
+function stats(now) {
+  watchMemory(now);
+  if (now - lastStats < 500) return; lastStats = now;
+  const mI = renderer.info.memory, heap = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(0) + ' MB' : '';
+  document.getElementById('stats').innerHTML =
+    `<b>${fpsEMA.toFixed(0)}</b> fps · ${TIERS[tier].name}${qualityMode === 'auto' ? ' (auto)' : ''} · ${boids.length} flies (${perchedCount()} perched) · ${((nearField.geometry.instanceCount + farField.geometry.instanceCount) / 1000).toFixed(1)}k blades<br>` +
+    `${viewMode === 'follow' && performance.now() > dirS.userUntil ? '🎬 ' + dirS.label + ' · ' : viewMode === 'follow' ? '' : '🎥 ' + VIEW_LABEL[viewMode] + ' · '}${(drawnTris / 1000).toFixed(0)}k tris · ${renderer.info.render.calls} draw calls · ${Math.round(viewMode === 'pov' ? focalFromFov(camera.fov) : lens.focal)}mm f/${lens.fstop.toFixed(1)}<br>` +
+    `${TIERS[tier].name} ${Math.round(RES_STEPS[resStep] * 100)}%${innerWidth > 640 ? ': ' + govWhy : ''} · ${splatGeo.instanceCount} splats · mem ${mI.geometries}g ${mI.textures}t ${renderer.info.programs ? renderer.info.programs.length : 0}p ${heap}` +
+    (memW.warn ? ` · <b style="color:#ffb86b">⚠ ${memW.warn}</b>` : '');
+}
+
+// Phones: the title wraps to several lines, so put the stats just under it instead of at a fixed offset.
+const statsEl = document.getElementById('stats'), titleEl = document.querySelector('.hud.title');
+function placeStats() {
+  if (innerWidth <= 640) { statsEl.style.top = Math.ceil(titleEl.getBoundingClientRect().bottom + 8) + 'px'; statsEl.style.bottom = 'auto'; statsEl.style.right = '16px'; }
+  else { statsEl.style.top = statsEl.style.bottom = statsEl.style.right = ''; }
+}
+placeStats(); addEventListener('resize', placeStats);
 
 // ───────────────────────── UI ─────────────────────────
 const panel = document.getElementById('panel');
@@ -1930,7 +2313,7 @@ function slider(id, get, set, fmt = v => v) { const el = document.getElementById
   el.value = get(); out.textContent = fmt(+el.value); el.addEventListener('input', () => { set(+el.value); out.textContent = fmt(+el.value); }); }
 function check(id, get, set) { const el = document.getElementById(id); el.checked = get(); el.addEventListener('change', () => set(el.checked)); }
 const f1 = v => v.toFixed(1), bl = v => v.toFixed(1) + ' L';
-slider('count', () => params.count, v => { params.count = v; setCount(v); });
+slider('count', () => params.count, v => { params.count = v; govCap = Infinity; applyShed(); });
 slider('separation', () => params.forces.separation, v => params.forces.separation = v, f1);
 slider('alignment', () => params.forces.alignment, v => params.forces.alignment = v, f1);
 slider('cohesion', () => params.forces.cohesion, v => params.forces.cohesion = v, f1);
@@ -1942,9 +2325,12 @@ slider('fps', () => params.performance.fpsLimit, v => params.performance.fpsLimi
 slider('bounds', () => params.bounds, v => params.bounds = v, v => v + ' L');
 function applyPreset(name) {
   const P = PRESETS[name]; env.scene = name;
+  for (const b of boids) b._g0 = terrainH(b.pos.x, b.pos.z);
   Object.assign(env, { sunElev: P.sunElev, sunAz: P.sunAz, wind: P.wind, grassH: P.grassH, haze: P.haze });
   worldU.uHill.value = P.hill; worldU.uShape.value = name === 'bliss' ? 1 : 0; worldU.uAutumn.value = P.autumn; worldU.uOvercast.value = P.overcast; presetFog = P.fog;
   worldU.uVine.value = P.vine; worldU.uClouds.value = P.clouds;
+  terrainKey++;
+  for (const b of boids) { const d = terrainH(b.pos.x, b.pos.z) - b._g0; b.pos.y += d; b._sp.y += d; b._pp.y += d; }
   worldU.uPond.value = P.pond ? 1 : 0; const pc = document.getElementById('t-pond'); if (pc) pc.checked = !!P.pond; updatePond();
   treeGroup.visible = false; crestTrees.visible = name === 'autumn'; meadowTrees.visible = name === 'meadow'; vineyard.visible = name === 'autumn';
   updateSun();
@@ -1952,7 +2338,7 @@ function applyPreset(name) {
     const el = document.getElementById(id); if (el) { el.value = v; el.dispatchEvent(new Event('input')); }
   }
 }
-document.getElementById('preset').onchange = (e) => { applyPreset(e.target.value); bakeClouds(true); setTimeout(captureProbe, 0); if (viewMode === 'photo') placePhotograph(); else if (viewMode === 'follow') dirS.cur = -1; };
+document.getElementById('preset').onchange = (e) => { applyPreset(e.target.value); bakeClouds(true); setTimeout(captureProbe, 0); subj.init = false; trk.init = false; pan.init = false; if (viewMode === 'photo') placePhotograph(); else if (viewMode === 'follow') dirS.cur = -1; };
 slider('wind', () => env.wind, v => env.wind = v, f1);
 slider('gheight', () => env.grassH, v => env.grassH = v, v => v + ' mm');
 slider('density', () => env.density, v => { env.density = v; applyGrassCounts(); }, v => Math.round(v * 100) + '%');
@@ -1978,19 +2364,31 @@ check('t-rest', () => perch.auto, v => perch.auto = v);
 addEventListener('keydown', (e) => { if ((e.key === 'p' || e.key === 'P') && e.target.tagName !== 'INPUT') perchBtn.click(); });
 const viewSel = document.getElementById('view'), povRow = document.getElementById('povRow');
 function setView(v) {
+  v = VIEW_ALIAS[String(v).toLowerCase()] || v;
+  if (!VIEW_LABEL[v]) return false;
   const was = viewMode; viewMode = v; viewSel.value = v;
-  following = v === 'follow'; controls.enabled = v !== 'pov';
+  following = v === 'follow'; controls.enabled = v === 'follow' || v === 'free' || v === 'photo';
   povRow.style.display = v === 'pov' ? 'grid' : 'none';
   controls.maxDistance = v === 'photo' ? 20000 : 400;
   worldU.uNearCull.value = v === 'photo' ? 1 : v === 'pov' ? 0.5 : 0;
   flowerScale = v === 'photo' ? 1 : 0.3; applyGrassCounts();
-  if (v === 'photo') { placePhotograph(); return; }
-  if (was === 'pov' && v !== 'pov') { applyLens(); flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); camera.up.set(0, 1, 0); controls.update(); }
+  if (was === 'pov' && v !== 'pov') applyLens();
+  if (v === 'photo') { camX.u = 1; placePhotograph(); return true; }
+  if (v === 'free') { camX.u = 1;
+    camOffset.set(0.3, 0.12, 1).normalize().multiplyScalar(Math.max(10, subj.R * 1.6 + 4));   // outside the flock
+    if (was === 'pov') { flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); camera.up.set(0, 1, 0); }
+    camera.up.set(0, 1, 0); controls.update(); return true; }
   if (v === 'pov') { povQuat = null; gz = null;
     // Ride the fly at the back of the flock, so the others are ahead of you in view.
-    const c = flockCentre(new THREE.Vector3()), fv = flockVelocity(new THREE.Vector3()); let best = 1e9;
-    if (fv.lengthSq() > 1e-6) boids.forEach((b, i) => { const d = _dir.copy(b.pos).sub(c).dot(fv); if (b.state !== 2 && d < best) { best = d; povIdx = i; } }); }
-  if (v === 'follow') { dirS.cur = -1; }
+    flockCentre(centre); flockVelocity(flockVel); let best = 1e9;
+    if (flockVel.lengthSq() > 1e-6) boids.forEach((b, i) => { const d = _dir.copy(b.pos).sub(centre).dot(flockVel); if (b.state !== 2 && d < best) { best = d; povIdx = i; } }); }
+  if (v === 'track') trk.init = false;
+  if (v === 'pan') pan.init = false;
+  if (v === 'follow') { dirS.cur = -1; dirS.subject = ''; dirS.manual = false; dirS.userUntil = 0; }
+  // Coming from a shot we can see (not the wide photograph), ease into the new one; otherwise cut.
+  if (v === 'follow') { /* the director cuts or blends on its first shot */ if (was !== 'photo' && was !== 'free') { nextShot(true); startBlend(1.0); } }
+  else if (was === 'photo') hardCut(); else startBlend(0.9);
+  return true;
 }
 viewSel.onchange = () => setView(viewSel.value);
 document.getElementById('nextFly').onclick = () => { povIdx = (povIdx + 1) % boids.length; povQuat = null; gz = null; };
@@ -1998,6 +2396,7 @@ check('t-eye', () => compoundEye, v => compoundEye = v);
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === 'v' || e.key === 'V') setView(viewMode === 'pov' ? 'follow' : 'pov');
+  if (e.key >= '1' && e.key <= '6' && !e.ctrlKey && !e.metaKey && !e.altKey) setView(VIEW_KEYS[+e.key - 1]);
   if ((e.key === 'n' || e.key === 'N') && viewMode === 'pov') { povIdx = (povIdx + 1) % boids.length; povQuat = null; gz = null; }
   if ((e.key === 'e' || e.key === 'E') && viewMode === 'pov') { compoundEye = !compoundEye; document.getElementById('t-eye').checked = compoundEye; }
 });
@@ -2006,9 +2405,10 @@ check('t-dof', () => lens.dof, v => lens.dof = v);
 check('t-rot', () => controls.autoRotate, v => controls.autoRotate = v);
 check('t-wire', () => false, v => flyMat.wireframe = v);
 const qsel = document.getElementById('quality');
-qsel.onchange = () => { qualityMode = qsel.value; applyTier(qualityMode === 'auto' ? startTier : +qualityMode, qualityMode === 'auto' ? 'restarted' : ''); };
+qsel.onchange = () => { setQuality(qsel.value === 'auto' ? 'auto' : +qsel.value); if (qsel.value === 'auto') { probe.done = false; probe.on = false; } };
 const camOffset = new THREE.Vector3();
-document.getElementById('reset').onclick = () => { if (viewMode === 'photo') { placePhotograph(); return; } flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); controls.update(); };
+document.getElementById('reset').onclick = () => { if (viewMode === 'photo') { placePhotograph(); return; }
+  camOffset.set(0.3, 0.12, 1).normalize().multiplyScalar(Math.max(10, subj.R * 1.6 + 4)); flockCentre(centre); controls.target.copy(centre); camera.position.copy(centre).add(camOffset); controls.update(); };
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 let downAt = null;
@@ -2089,8 +2489,8 @@ function buildHeroSplat() {
 function updateHeroSplat(dt) {
   if (!gaussianHero) { if (heroSplat) heroSplat.visible = false; return; }
   if (!heroSplat) { if (!lodMeshes.length) return; try { buildHeroSplat(); } catch (e) { gaussianHero = false; console.warn('hero splat off:', e); return; } }
-  const u = heroSplat.material.uniforms, idx = order.length ? order[0] : -1, px = idx >= 0 ? boids[idx].px : 0;
-  const target = (viewMode !== 'pov' && idx >= 0) ? THREE.MathUtils.smoothstep(px, 24, 85) : 0;
+  const u = heroSplat.material.uniforms, idx = orderN ? orderIds[0] : -1, px = idx >= 0 ? boids[idx].px : 0;
+  const target = (!riding() && idx >= 0) ? THREE.MathUtils.smoothstep(px, 24, 85) : 0;
   u.uOpacity.value += (target - u.uOpacity.value) * (1 - Math.exp(-dt * 6));
   if (u.uOpacity.value < 0.01 || idx < 0) { heroSplat.visible = false; return; }
   heroSplat.visible = true;
@@ -2104,6 +2504,17 @@ addEventListener('keydown', (e) => { if ((e.key === 'g' || e.key === 'G') && e.t
 // ───────────────────────── Boot ─────────────────────────
 applyPreset('bliss'); applyLens();
 const barfill = document.getElementById('barfill');
+// Display/rAF rate, measured while the loader is up (no 3D work yet): the frame-rate target must be what this screen
+// and the FPS limiter can actually deliver (90 Hz with a 60 cap gives 45; a 30 Hz low-power rAF cap gives 30).
+(function rafProbe(now) {
+  if (rafRate.last) { if (rafRate.n < rafRate.t.length) rafRate.t[rafRate.n++] = now - rafRate.last; }
+  rafRate.last = now;
+  if (rafRate.n < 40 && !(window.__ready && rafRate.n >= 10)) { requestAnimationFrame(rafProbe); return; }
+  const a = rafRate.t.subarray(0, rafRate.n).sort(), med = a[a.length >> 1];
+  const HZ = [30, 48, 50, 60, 72, 75, 90, 100, 120, 144, 165, 240]; let best = 60, bd = 1e9;
+  for (const h of HZ) { const d = Math.abs(1000 / h - med); if (d < bd) { bd = d; best = h; } }
+  rafRate.hz = best;
+})(0);
 fetchWithProgress(ASSET, p => barfill.style.width = (p * 100).toFixed(0) + '%').then((buf) => {
   const gv = new DataView(buf), jsonLen = gv.getUint32(12, true), binOff = 20 + jsonLen + 8, binLen = gv.getUint32(20 + jsonLen, true);
   buildFromBin(buf.slice(binOff, binOff + binLen));
@@ -2130,12 +2541,21 @@ function loop(now) {
   requestAnimationFrame(loop);
   const raw = (now - last) / 1000; last = now; acc += raw;
   if (acc < (1 / params.performance.fpsLimit) * 0.92) return;
-  const dt = Math.min(acc, 0.05); acc = 0;
-  fpsEMA += (1 / Math.max(dt, 1e-3) - fpsEMA) * 0.08;
-  update(dt); governor(now); stats(now);
+  const frameMs = acc * 1000, dt = Math.min(acc, 0.05); acc = 0;
+  fpsEMA += (1000 / Math.max(frameMs, 1) - fpsEMA) * 0.08;   // real frame interval (dt is clamped for the sim, so it can't read below 20 fps)
+  update(dt); probeFrame(frameMs, now); governor(now); stats(now);
 }
 window.__tick = (dt) => { update(dt); stats(performance.now() + 1e6); };
-window.__dbg = { setSpecimen, setCount, setBlur: v => wingBlur = v, flyMat, fanMat, stalkMat, scene, captureProbe, setPond: v => { worldU.uPond.value = v ? 1 : 0; updatePond(); }, _cs: () => { const b = new Uint8Array(256*256*4); renderer.readRenderTargetPixels(cloudRT, 0, 0, 256, 256, b); let mn=255,mx=0; for (let i=0;i<b.length;i+=4){mn=Math.min(mn,b[i]);mx=Math.max(mx,b[i]);} const w=worldU.uCloudWin.value; const at=(x,z)=>{const u=Math.floor(((x-w.x)/w.z+0.5)*256), v=Math.floor(((z-w.y)/w.z+0.5)*256); return b[(v*256+u)*4];}; return {mn,mx,band:at(-1650,-3050),top:at(-2000,-4200),fore:at(-1900,-1250),win:[w.x,w.y,w.z], aut: worldU.uAutumn.value, oc: worldU.uOvercast.value}; }, setSun: (e, a) => { env.sunElev = e; env.sunAz = a; updateSun(); bakeClouds(true); }, applyPreset: (n) => { applyPreset(n); document.getElementById('preset').value = n; bakeClouds(true); if (viewMode === 'photo') placePhotograph(); }, placePhotograph, bake: () => bakeClouds(true), dirS, nextShot: () => nextShot(false), perch: v => requestPerching(v), slots: () => slots, setView: v => setView(v), setEye: v => compoundEye = v, boids, camera, controls, setFollow: v => following = v, applyTier, env, lens, updateSun, get tier() { return tier; } };
+window.__dbg = { renderer, THREE, setQuality, targetFps, get rafHz() { return rafRate.hz; },
+  // Governor test hook: replay a synthetic frame-rate trace [[seconds, fps], ...] on a fake clock; returns the rungs taken.
+  govTrace: (trace, dtS = 0.25) => { qualityMode = 'auto'; probe.done = true; const t0 = performance.now() + 1e6, out = []; let last = '';
+    lastTierChange = t0 - 1e5; goodSince = badSince = 0; blockedUp = { key: '', until: 0 }; blockedTier = { tier: -1, until: 0 }; for (const k in govBlocks) delete govBlocks[k];
+    for (const [secs, fps] of trace) for (let k = 0; k < secs / dtS; k++) { const now = t0 + (out.T = (out.T || 0) + dtS * 1000); fpsEMA = fps * targetFps() / 60; governor(now);
+      const r = tier + ':' + resStep + ':' + shed; if (r !== last) { out.push({ t: +(out.T / 1000).toFixed(2), fps, rung: r, why: govWhy }); last = r; } }
+    return out; }, get probe() { return probe; }, get gov() { return { tier, resStep, shed, why: govWhy, splats: splatGeo.instanceCount, mem: memW }; }, camCheck: () => { const p = camera.position, req = riding() ? CLEAR_POV : CLEAR_MIN;
+    return { mode: viewMode, shot: viewMode === 'follow' ? dirS.label : VIEW_LABEL[viewMode], x: p.x, y: p.y, z: p.z, terrain: terrainH(p.x, p.z), ground: groundClear(p.x, p.z), req,
+      fov: camera.fov, nan: !(Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z) && Number.isFinite(controls.target.x) && Number.isFinite(camera.fov)), blend: camX.u, cuts: camX.cuts, blends: camX.blends }; },
+  get simSteps() { return simSteps; }, terrainH, groundClear, VIEW_KEYS, nextShotNow: () => { dirS.t = dirS.dur; }, setSpecimen, setCount, setBlur: v => wingBlur = v, flyMat, fanMat, stalkMat, scene, captureProbe, setPond: v => { worldU.uPond.value = v ? 1 : 0; updatePond(); }, _cs: () => { const b = new Uint8Array(256*256*4); renderer.readRenderTargetPixels(cloudRT, 0, 0, 256, 256, b); let mn=255,mx=0; for (let i=0;i<b.length;i+=4){mn=Math.min(mn,b[i]);mx=Math.max(mx,b[i]);} const w=worldU.uCloudWin.value; const at=(x,z)=>{const u=Math.floor(((x-w.x)/w.z+0.5)*256), v=Math.floor(((z-w.y)/w.z+0.5)*256); return b[(v*256+u)*4];}; return {mn,mx,band:at(-1650,-3050),top:at(-2000,-4200),fore:at(-1900,-1250),win:[w.x,w.y,w.z], aut: worldU.uAutumn.value, oc: worldU.uOvercast.value}; }, setSun: (e, a) => { env.sunElev = e; env.sunAz = a; updateSun(); bakeClouds(true); }, applyPreset: (n) => { applyPreset(n); document.getElementById('preset').value = n; bakeClouds(true); if (viewMode === 'photo') placePhotograph(); }, placePhotograph, bake: () => bakeClouds(true), dirS, nextShot: () => nextShot(false), perch: v => requestPerching(v), slots: () => slots, setView: v => setView(v), setEye: v => compoundEye = v, boids, camera, controls, setFollow: v => following = v, applyTier, env, lens, updateSun, get tier() { return tier; } };
 </script>
 </body>
 </html>
